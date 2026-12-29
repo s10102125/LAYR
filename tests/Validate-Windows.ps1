@@ -199,6 +199,20 @@ foreach($browserKey in 166..172){
 }
 foreach($cmd in 1..18){if([KeySwitch21.CaptureBox]::AppCommandKey($cmd) -ne (165+$cmd)){throw "App command mapping failed: $cmd"}}
 if([KeySwitch21.CaptureBox]::AppCommandKey(0) -or [KeySwitch21.CaptureBox]::AppCommandKey(19)){throw 'Unmapped application command accepted'}
+# Brightness policy: percentage steps, safe lower bound and no arbitrary monitor fallback.
+$brightnessCases=@(
+  @(0,50,100,-10,40),@(0,50,100,10,60),@(0,6,100,-10,5),
+  @(0,2,100,-10,2),@(10,30,60,-10,25),@(10,58,60,10,60),
+  @(20,20,20,10,20),@(0,150,100,-10,150),@(0,50,100,0,50)
+)
+foreach($case in $brightnessCases){
+  if([KeySwitch21.HotkeyWindow]::BrightnessStep($case[0],$case[1],$case[2],$case[3]) -ne $case[4]){throw ('Brightness step regression: '+($case -join ','))}
+}
+if(![KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,1,$false) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,2,$false) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(2,1,$false) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(1,1,$false) -or ![KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,2,$true) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(2,2,$true)){throw 'Unsafe brightness fallback policy'}
+foreach($action in @('BrightnessExternalUp','BrightnessExternalDown')){
+  if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 172 0 $action)))){throw 'External brightness shortcut rejected'}
+}
+Write-Host 'Brightness calculation and explicit single-monitor fallback passed (no physical display writes).'
 Write-Host 'Shortcut rule validation passed (including BrowserHome; no global hotkeys registered).'
 # Test dedicated Insert routing without installing a hook or invoking screenshot capture.
 if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$true,$true) -ne 1 -or
