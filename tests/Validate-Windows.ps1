@@ -212,7 +212,21 @@ if(![KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,1,$false) -or [KeySw
 foreach($action in @('BrightnessExternalUp','BrightnessExternalDown')){
   if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 172 0 $action)))){throw 'External brightness shortcut rejected'}
 }
-Write-Host 'Brightness calculation and explicit single-monitor fallback passed (no physical display writes).'
+foreach($case in @(@(0,0,100,0),@(0,100,100,100),@(10,35,60,50),@(10,20,60,20),@(20,20,20,-1),@(10,61,60,-1))){
+  if([KeySwitch21.HotkeyWindow]::BrightnessPercentage($case[0],$case[1],$case[2]) -ne $case[3]){throw 'Brightness percentage regression'}
+}
+foreach($pct in @(-1,0,5,50,100,101)){
+  $packed=[KeySwitch21.HotkeyWindow]::PackBrightnessResult(1,$pct)
+  $expected=if($pct -ge 0 -and $pct -le 100){$pct}else{-1}
+  if(($packed -band 255) -ne 1 -or [KeySwitch21.HotkeyWindow]::BrightnessResultPercent($packed) -ne $expected){throw 'Brightness result packing regression'}
+}
+if(![KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,$true,$false) -or
+ [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$true,$true,$true,$false) -or
+ [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,$false,$false) -or
+ [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,$true,$true) -or
+ [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(123,0,$false,$true,$true,$false)){throw 'Command-only fallback gate regression'}
+Write-Host 'Brightness readback, safe range, command-only fallback and result packing verified (no physical display writes).'
+
 Write-Host 'Shortcut rule validation passed (including BrowserHome; no global hotkeys registered).'
 # Test dedicated Insert routing without installing a hook or invoking screenshot capture.
 if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$true,$true) -ne 1 -or
@@ -729,6 +743,17 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if($tabs.TabPages.Count -ne 7 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
       if($tabs.TabPages[0] -ne $quickTab -or !$qAdd -or !$qFn -or !$qPair -or !$qeSave -or $qList.Items.Count -ne 1){throw 'Quick setup landing missing'}
       $quickStart=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false}
+      $plainFallback=New-QuickPlan $quickStart 'Shortcut' 112 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
+      if(!$plainFallback.AdvancedEnabled -or $plainFallback.AdvancedRules.Count -ne 1 -or $plainFallback.AdvancedRules[0].Key -ne 112 -or $plainFallback.FunctionRows.Count -ne 0 -or $plainFallback.ShortcutRules.Count -ne 2){throw 'Plain F1 fallback modified Fn or screenshot rules'}
+      $overlay=New-Object KeySwitch21.BrightnessOverlay
+      try{
+        $area=New-Object Drawing.Rectangle(0,0,800,600)
+        $overlay.Present(57,$false,$area)
+        if(!$overlay.Visible -or $overlay.CurrentPercent -ne 57 -or $overlay.ShowInTaskbar -or !$overlay.TopMost){throw 'Brightness overlay presentation failed'}
+        $overlay.Present(-1,$false,$area)
+        if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
+        $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
+      }finally{$overlay.Dispose()}
       $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
       if(!$quickBrowser.ShortcutsEnabled -or $quickBrowser.ShortcutRules.Count -ne 3 -or !($quickBrowser.ShortcutRules | Where-Object {$_.Key -eq 172 -and $_.Action -eq 'BrightnessDown'})){throw 'BrowserHome quick plan failed or lost Insert pair'}
       $quickBrowserApp=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'

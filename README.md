@@ -14,11 +14,11 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.1.4 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.1.5 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
-## 快速開始（4.1.4）
+## 快速開始（4.1.5）
 
 1. 開啟 LAYR，接上外接鍵盤，程式會自動辨識。
 2. 如果辨識到唯一支援的 HP 內建鍵盤與外接鍵盤，直接按「開始自動切換」，確認一次安全提示。若尚未安裝選用驅動，畫面先提供安裝入口；需要重新開機。
@@ -170,8 +170,8 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.1.4（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.1.4-beta/LAYR-Setup-v4.1.4-x64.exe) — 單一安裝程式。
-- [v4.1.4 ZIP 備用安裝包](downloads/LAYR-v4.1.4-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.1.5（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.1.5-beta/LAYR-Setup-v4.1.5-x64.exe) — 單一安裝程式。
+- [v4.1.5 ZIP 備用安裝包](downloads/LAYR-v4.1.5-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -282,6 +282,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.1.5 | 亮度浮動提示、實際回讀比例與 F 鍵單按備援（Beta） |
 | 4.1.4 | 亮度自動控制、支援 DDC/CI 螢幕及非模態提示（Beta） |
 | 4.1.3 | 宏晉 HJ-821 原廠功能快捷鍵預填選單（Beta） |
 | 4.1.2 | 瀏覽器按鍵（含 BrowserHome）可設定，改善 Fn 實際訊號預覽（Beta） |
@@ -337,3 +338,6 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 - [Interception 已知限制](https://github.com/evilC/AutoHotInterception#known-issues)
 
 如遇到問題，請依 [使用支援](SUPPORT.md) 產生安全診斷，並使用 [GitHub Issues 回報模板](https://github.com/s10102125/LAYR/issues/new/choose)。請勿公開原始設定或日誌。
+
+### 亮度浮動提示與 HJ-821 單按備援
+亮度捷徑會顯示短暫的非互動浮動提示；回讀可用時呈現真實百分比。若 Fn 訊號只有應用程式指令，改選「只改單按 F 鍵」，不會改寫原本的 Fn 動作；這是全域單鍵映射，而非硬體反轉。
