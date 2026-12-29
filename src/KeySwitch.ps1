@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.3 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.4 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.3 Beta' 500 29 126 26
+$ver=Label '4.1.4 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -747,9 +747,9 @@ $script:shotStarted=0L
 $script:shotConnected=$false
 $script:shotBluetoothContainer=[Guid]::Empty
 $script:shortcutEditing=$false
-$script:shortcutActions=[ordered]@{'全螢幕截圖（剪貼簿）'='Clipboard';'全螢幕截圖（儲存 PNG）'='Save';'開啟螢幕剪取'='Snip';'音量增加'='VolumeUp';'音量減少'='VolumeDown';'靜音／取消靜音'='Mute';'播放／暫停'='PlayPause';'上一首'='Previous';'下一首'='Next';'計算機'='Calculator';'檔案總管'='Explorer';'Windows 設定'='Settings';'鎖定電腦'='Lock';'亮度增加（內建螢幕）'='BrightnessUp';'亮度降低（內建螢幕）'='BrightnessDown'}
+$script:shortcutActions=[ordered]@{'全螢幕截圖（剪貼簿）'='Clipboard';'全螢幕截圖（儲存 PNG）'='Save';'開啟螢幕剪取'='Snip';'音量增加'='VolumeUp';'音量減少'='VolumeDown';'靜音／取消靜音'='Mute';'播放／暫停'='PlayPause';'上一首'='Previous';'下一首'='Next';'計算機'='Calculator';'檔案總管'='Explorer';'Windows 設定'='Settings';'鎖定電腦'='Lock';'亮度增加（自動）'='BrightnessUp';'亮度降低（自動）'='BrightnessDown';'外接螢幕亮度增加（游標所在）'='BrightnessExternalUp';'外接螢幕亮度降低（游標所在）'='BrightnessExternalDown'}
 if($script:cfg.Language -eq 'en-US'){
-  $script:shortcutActions=[ordered]@{'Full screen → clipboard'='Clipboard';'Full screen → PNG file'='Save';'Snipping Tool'='Snip';'Volume up'='VolumeUp';'Volume down'='VolumeDown';'Mute'='Mute';'Play / pause'='PlayPause';'Previous track'='Previous';'Next track'='Next';'Calculator'='Calculator';'File Explorer'='Explorer';'Windows Settings'='Settings';'Lock screen'='Lock';'Brightness up (internal)'='BrightnessUp';'Brightness down (internal)'='BrightnessDown'}
+  $script:shortcutActions=[ordered]@{'Full screen → clipboard'='Clipboard';'Full screen → PNG file'='Save';'Snipping Tool'='Snip';'Volume up'='VolumeUp';'Volume down'='VolumeDown';'Mute'='Mute';'Play / pause'='PlayPause';'Previous track'='Previous';'Next track'='Next';'Calculator'='Calculator';'File Explorer'='Explorer';'Windows Settings'='Settings';'Lock screen'='Lock';'Brightness up (auto)'='BrightnessUp';'Brightness down (auto)'='BrightnessDown';'External brightness up (cursor)'='BrightnessExternalUp';'External brightness down (cursor)'='BrightnessExternalDown'}
 }
 
 try{
@@ -1555,7 +1555,7 @@ namespace KeySwitch21 {
         throw new InvalidOperationException("找不到已安裝的應用程式／Application not found. Please select it again.");
       application.ShellExecute(@"shell:AppsFolder\"+actual,"","","open",1);
     }
-    static void RunAdvanced(AdvancedRule r){
+    void RunAdvanced(AdvancedRule r){
       if(r.Action=="Text"){SendText(r.Payload);return;}
       if(r.Action=="Launch"){LaunchAsDesktopUser(r.Payload);return;}
       if(r.Action=="LaunchApp"){LaunchInstalledAppAsDesktopUser(r.Payload);return;}
@@ -1570,7 +1570,7 @@ namespace KeySwitch21 {
       return ((mods&2)!=0?"Ctrl + ":"")+((mods&1)!=0?"Alt + ":"")+((mods&4)!=0?"Shift + ":"")+((mods&8)!=0?"Win + ":"")+name;
     }
     public static bool AllowedAction(string action) {
-      return Array.IndexOf(new[]{"Clipboard","Save","Snip","VolumeUp","VolumeDown","Mute","PlayPause","Previous","Next","Calculator","Explorer","Settings","Lock","BrightnessUp","BrightnessDown"},action)>=0;
+      return Array.IndexOf(new[]{"Clipboard","Save","Snip","VolumeUp","VolumeDown","Mute","PlayPause","Previous","Next","Calculator","Explorer","Settings","Lock","BrightnessUp","BrightnessDown","BrightnessExternalUp","BrightnessExternalDown"},action)>=0;
     }
     public static bool AllowedKey(uint key,uint mods) {
       if(mods>15||key==123)return false; // F12 is reserved by Windows.
@@ -1623,6 +1623,7 @@ namespace KeySwitch21 {
       screenshotCount=0;
     }
     public void Stop() {
+      System.Threading.Interlocked.Increment(ref brightnessGeneration);
       CancelSnippingTool();StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
@@ -1632,37 +1633,119 @@ namespace KeySwitch21 {
       if(hwnd==IntPtr.Zero||SendMessageTimeout(hwnd,0x0319,hwnd,new IntPtr(command<<16),2,350,out result)==IntPtr.Zero)
         throw new InvalidOperationException("目前應用程式沒有回應多媒體指令。");
     }
-    static int brightnessBusy;
-    static void ChangeBrightness(int delta) {
-      if(System.Threading.Interlocked.Exchange(ref brightnessBusy,1)!=0)return;
-      System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused) {
-        try {
-          var scope=new ManagementScope(@"root\WMI");
-          var options=new System.Management.EnumerationOptions();options.Timeout=TimeSpan.FromSeconds(3);
-          using(var query=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightness WHERE Active=TRUE"),options))
-          using(var results=query.Get()) {
-            bool changed=false;
-            foreach(ManagementObject monitor in results) {
-              string id=(string)monitor["InstanceName"];
-              int value=Math.Max(0,Math.Min(100,Convert.ToInt32(monitor["CurrentBrightness"])+delta));
-              using(var methods=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE"),options))
-              using(var endpoints=methods.Get()) foreach(ManagementObject endpoint in endpoints) {
-                if(!String.Equals(id,(string)endpoint["InstanceName"],StringComparison.OrdinalIgnoreCase))continue;
-                using(var args=endpoint.GetMethodParameters("WmiSetBrightness")) {
-                  args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
-                  using(var result=endpoint.InvokeMethod("WmiSetBrightness",args,new InvokeMethodOptions(null,TimeSpan.FromSeconds(3)))) {
-                    if(result!=null&&Convert.ToUInt32(result["ReturnValue"])==0)changed=true;
-                  }
-                }
+    // Brightness actions are requested explicitly. Keep native IO off the UI thread,
+    // never make an arbitrary multi-monitor DDC write, and never retry after an uncertain write.
+    const int BrightUnavailable=0,BrightApplied=1,BrightFailed=2,BrightLimit=3,BrightAmbiguous=4,BrightCancelled=5;
+    const int WM_BRIGHTNESS_RESULT=0x8044;
+    int brightnessGeneration,brightnessBusy;
+    [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wparam,IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] struct BrightnessPoint {public int X,Y;}
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct PhysicalMonitor {
+      public IntPtr Handle;
+      [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Description;
+    }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(BrightnessPoint point,uint flags);
+    [DllImport("dxva2.dll",SetLastError=true)] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr monitor,out uint count);
+    [DllImport("dxva2.dll",SetLastError=true)] static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr monitor,uint count,[Out] PhysicalMonitor[] physical);
+    [DllImport("dxva2.dll",SetLastError=true)] static extern bool DestroyPhysicalMonitor(IntPtr physical);
+    [DllImport("dxva2.dll",SetLastError=true)] static extern bool GetMonitorCapabilities(IntPtr physical,out uint capabilities,out uint temperatures);
+    [DllImport("dxva2.dll",SetLastError=true)] static extern bool GetMonitorBrightness(IntPtr physical,out uint minimum,out uint current,out uint maximum);
+    [DllImport("dxva2.dll",SetLastError=true)] static extern bool SetMonitorBrightness(IntPtr physical,uint brightness);
+    public static uint BrightnessStep(uint min,uint current,uint max,int delta){
+      if(min>=max||current<min||current>max||delta==0)return current;
+      long range=(long)max-min;
+      long step=Math.Max(1,(range*Math.Min(100,Math.Abs((long)delta))+99)/100);
+      // Do not write zero on an unknown DDC range: preserve an observable image.
+      long floor=min==0?Math.Min((long)max,Math.Max(1,(range+19)/20)):min;
+      // A down gesture must never increase a display that is already below the safe floor.
+      if(delta<0&&current<=floor)return current;
+      return (uint)Math.Max(delta<0?floor:min,Math.Min((long)max,(long)current+(delta>0?step:-step)));
+    }
+    public static bool BrightnessFallbackAllowed(int wmiResult,int logicalScreens,bool explicitExternal){
+      return wmiResult==BrightUnavailable&&(explicitExternal||logicalScreens==1);
+    }
+    static int TryWmiBrightness(int delta,Func<bool> activeRequest){
+      bool attempted=false,changed=false,atLimit=false;
+      try {
+        var scope=new ManagementScope(@"root\WMI");
+        var options=new System.Management.EnumerationOptions();options.Timeout=TimeSpan.FromSeconds(3);
+        using(var query=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightness WHERE Active=TRUE"),options))
+        using(var results=query.Get()) foreach(ManagementObject monitor in results) using(monitor){
+          string id=Convert.ToString(monitor["InstanceName"]);
+          if(String.IsNullOrEmpty(id)||monitor["CurrentBrightness"]==null)continue;
+          int current=Convert.ToInt32(monitor["CurrentBrightness"]);
+          if(current<0||current>100)continue;
+          int value=Math.Max(5,Math.Min(100,current+delta));
+          if(delta<0&&current<=5)value=current;
+          using(var methods=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE"),options))
+          using(var endpoints=methods.Get()) foreach(ManagementObject endpoint in endpoints) using(endpoint){
+            if(!String.Equals(id,Convert.ToString(endpoint["InstanceName"]),StringComparison.OrdinalIgnoreCase))continue;
+            if(value==current){atLimit=true;break;}
+            if(!activeRequest())return BrightCancelled;
+            using(var args=endpoint.GetMethodParameters("WmiSetBrightness")){
+              args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
+              attempted=true;
+              using(var result=endpoint.InvokeMethod("WmiSetBrightness",args,new InvokeMethodOptions(null,TimeSpan.FromSeconds(3)))){
+                if(result==null||result["ReturnValue"]==null||Convert.ToUInt32(result["ReturnValue"])!=0)return BrightFailed;
+                changed=true;
               }
             }
-            if(!changed)throw new InvalidOperationException("目前螢幕沒有提供 Windows 亮度控制介面。");
+            break;
           }
-        }catch(Exception e){MessageBox.Show(e.Message,"LAYR 亮度");}
-        finally{System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
+        }
+        return changed?BrightApplied:atLimit?BrightLimit:BrightUnavailable;
+      }catch{return attempted?BrightFailed:BrightUnavailable;}
+    }
+    static int TryDdcBrightness(IntPtr logicalMonitor,int delta,Func<bool> activeRequest){
+      if(logicalMonitor==IntPtr.Zero)return BrightUnavailable;
+      PhysicalMonitor[] physical=new PhysicalMonitor[1];bool attempted=false;
+      try{
+        uint count,capabilities,temperatures,min,current,max;
+        if(!GetNumberOfPhysicalMonitorsFromHMONITOR(logicalMonitor,out count)||count!=1)return count>1?BrightAmbiguous:BrightUnavailable;
+        if(!GetPhysicalMonitorsFromHMONITOR(logicalMonitor,1,physical)||physical[0].Handle==IntPtr.Zero)return BrightUnavailable;
+        IntPtr handle=physical[0].Handle;
+        // Only the high-level brightness function, on an explicitly advertised capable display.
+        if(!GetMonitorCapabilities(handle,out capabilities,out temperatures)||(capabilities&2)==0)return BrightUnavailable;
+        if(!GetMonitorBrightness(handle,out min,out current,out max)||min>=max||current<min||current>max)return BrightUnavailable;
+        uint next=BrightnessStep(min,current,max,delta);
+        if(next==current)return BrightLimit;
+        if(!activeRequest())return BrightCancelled;
+        attempted=true;
+        if(!SetMonitorBrightness(handle,next))return BrightFailed;
+        uint afterMin,after,afterMax;
+        if(!GetMonitorBrightness(handle,out afterMin,out after,out afterMax)||afterMin!=min||afterMax!=max||after<min||after>max)return BrightFailed;
+        return delta>0?after>current?BrightApplied:BrightFailed:after<current?BrightApplied:BrightFailed;
+      }catch{return attempted?BrightFailed:BrightUnavailable;}
+      finally{if(physical[0].Handle!=IntPtr.Zero){try{DestroyPhysicalMonitor(physical[0].Handle);}catch{}}}
+    }
+    void ChangeBrightness(int delta,bool externalOnly=false){
+      if(System.Threading.Interlocked.Exchange(ref brightnessBusy,1)!=0)return;
+      int generation=System.Threading.Volatile.Read(ref brightnessGeneration);
+      IntPtr target=Handle, monitor=IntPtr.Zero;int logicalScreens=0;
+      try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
+      catch{} // WMI can still work even if no desktop screen is discoverable.
+      System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused){
+        Func<bool> activeRequest=delegate{return System.Threading.Volatile.Read(ref brightnessGeneration)==generation;};
+        int result=BrightUnavailable;
+        try{
+          if(activeRequest()){
+            if(!externalOnly)result=TryWmiBrightness(delta,activeRequest);
+            if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly))result=TryDdcBrightness(monitor,delta,activeRequest);
+            else if(result==BrightUnavailable&&logicalScreens>1)result=BrightAmbiguous;
+          }
+          if(activeRequest())PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(result),new IntPtr(generation));
+        }catch{}finally{System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
       });
     }
-    static void RunAction(string action) {
+    void ShowBrightnessResult(int result){
+      // Non-modal feedback on the UI thread. Never leave a MessageBox blocking input.
+      if(result==BrightApplied||result==BrightCancelled)return;
+      if(result==BrightLimit){ShowDeviceFeedback("亮度","已達亮度調整界限","已達目前螢幕的安全亮度範圍。");return;}
+      if(result==BrightAmbiguous){ShowDeviceFeedback("亮度","請選擇螢幕","多螢幕時可設定外接亮度（游標所在），不會任意更動其他螢幕。");return;}
+      if(result==BrightFailed){ShowDeviceFeedback("亮度","調整結果未確認","請確認 Windows 亮度滑桿或螢幕 DDC/CI 設定。");return;}
+      ShowDeviceFeedback("亮度","這個螢幕未提供亮度控制","內建螢幕請檢查顯示驅動；外接螢幕請確認 DDC/CI 已開啟。");
+    }
+    void RunAction(string action) {
       string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
       switch(action) {
         case "Clipboard": if(!Capture())throw new InvalidOperationException(LastCaptureError);break;
@@ -1679,6 +1762,8 @@ namespace KeySwitch21 {
         case "Settings": Process.Start("ms-settings:");break;
         case "BrightnessUp": ChangeBrightness(10);break;
         case "BrightnessDown": ChangeBrightness(-10);break;
+        case "BrightnessExternalUp": ChangeBrightness(10,true);break;
+        case "BrightnessExternalDown": ChangeBrightness(-10,true);break;
         case "Lock": if(!LockWorkStation())throw new InvalidOperationException("無法鎖定電腦。");break;
       }
     }
@@ -1910,6 +1995,7 @@ namespace KeySwitch21 {
       }
     }
     protected override void WndProc(ref Message m) {
+      if(m.Msg==WM_BRIGHTNESS_RESULT){if(m.LParam.ToInt32()==brightnessGeneration)ShowBrightnessResult(m.WParam.ToInt32());return;}
       if(m.Msg==0x8043){
         if(screenshotHook!=null&&m.LParam.ToInt32()==screenshotGeneration&&unchecked((uint)(Environment.TickCount-GetMessageTime()))<1500){
           int action=m.WParam.ToInt32();
@@ -3605,7 +3691,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.3 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.4 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3652,7 +3738,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.3 Beta'
+    'LAYR 4.1.4 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3742,7 +3828,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.3'){
+    if($latest -gt [version]'4.1.4'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -4319,7 +4405,7 @@ try{
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$diagTimer.Stop();$diagTimer.Dispose();$studio.Dispose()
-  $shotForm.Dispose();$fnForm.Dispose();$quickForm.Dispose();$deviceOptions.Dispose();$pairMenu.Dispose();$templateMenu.Dispose()
+  $shotForm.Dispose();$fnForm.Dispose();$quickForm.Dispose();$deviceOptions.Dispose();$pairMenu.Dispose();$hjMenu.Dispose();$templateMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
   try{With-Lock {Restore-Inner}}catch{Log "Final recovery error: $_"}
