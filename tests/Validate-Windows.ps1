@@ -194,7 +194,12 @@ if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rul
 if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 45 0 'Save'),(Rule 45 0 'Clipboard')))){throw 'Duplicate rule accepted'}
 if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 45 0 'Unknown')))){throw 'Unknown action accepted'}
 if([KeySwitch21.HotkeyWindow]::Describe(45,8) -ne 'Win + Insert'){throw 'Shortcut description regression'}
-Write-Host 'Shortcut rule validation passed (no global hotkeys registered).'
+foreach($browserKey in 166..172){
+    if(![KeySwitch21.HotkeyWindow]::AllowedKey($browserKey,0) -or [KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule $browserKey 0 'BrightnessDown')))){throw "Browser VK rejected: $browserKey"}
+}
+foreach($cmd in 1..18){if([KeySwitch21.CaptureBox]::AppCommandKey($cmd) -ne (165+$cmd)){throw "App command mapping failed: $cmd"}}
+if([KeySwitch21.CaptureBox]::AppCommandKey(0) -or [KeySwitch21.CaptureBox]::AppCommandKey(19)){throw 'Unmapped application command accepted'}
+Write-Host 'Shortcut rule validation passed (including BrowserHome; no global hotkeys registered).'
 # Test dedicated Insert routing without installing a hook or invoking screenshot capture.
 if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$true,$true) -ne 1 -or
    [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,0,$true,$true) -ne 2){throw 'Insert screenshot routing regression'}
@@ -462,6 +467,11 @@ Write-Host 'Installation mutual exclusion and release passed (isolated named mut
         $outcome=Activate-ShortcutSet $attempt ([KeySwitch21.ShortcutRule[]]@($free,$held)) @() @()
         if($outcome.OK -or $attempt.ActiveCount -ne 0){throw 'A partially registered global hotkey was left active'}
         if(!$attempt.ActivateRules([KeySwitch21.ShortcutRule[]]@($free))){throw 'Released hotkey remained registered'}
+        # BrowserHome is a real VK. Test temporary registration, never press it.
+        $attempt.Stop()
+        if(!$attempt.ActivateRules([KeySwitch21.ShortcutRule[]]@((Rule 172 0 'BrightnessDown')))){throw ('BrowserHome hotkey registration failed: '+$attempt.LastReport)}
+        if($attempt.ActiveCount -ne 1){throw 'BrowserHome registration count mismatch'}
+        $attempt.Stop()
         Write-Host 'Shortcut activation rollback passed (mocked failures plus real temporary OS hotkey collision; no hooks or actions).'
     }finally{$attempt.Dispose();$owner.Dispose()}
 }
@@ -533,6 +543,11 @@ if(!$normalFirst -or $normalFirst.MediaFirst -or !$mediaFirst -or !$mediaFirst.M
 if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($mediaFirst)) -join ',') -ne '181' -or [KeySwitch21.HotkeyWindow]::FunctionActionKey($mediaFirst) -ne 181){throw 'Media-first calibration must leave genuine F1 untouched'}
 if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($normalFirst)) -join ',') -ne '112,181'){throw 'Legacy Fn inversion routing changed'}
 if([KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(112,112,'Mute') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(0,112,'Mute') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,182,'Mute')){throw 'Ambiguous Fn output incorrectly accepted'}
+$f10=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(121,172,'BrightnessDown')
+$browserFirst=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(172,121,'BrightnessDown')
+if(!$f10 -or $f10.MediaFirst -or !$browserFirst -or !$browserFirst.MediaFirst -or $f10.Key -ne 121 -or $f10.ReturnKey -ne 172){throw 'F10 / BrowserHome calibration failed'}
+if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($f10)) -join ',') -ne '121,172' -or (([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($browserFirst)) -join ',') -ne '172'){throw 'F10 / BrowserHome routing failed'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($f10),[KeySwitch21.ShortcutRule[]]@((Rule 172 0 'Mute')))){throw 'BrowserHome collision missed'}
 Write-Host 'Both Fn keyboard directions, media-first true F-key passthrough, collision and injection safety checks passed (no hooks installed).'
 $fnApp=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,112,'LaunchApp','SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify')
 if(!$fnApp -or !$fnApp.MediaFirst -or $fnApp.Payload -notmatch 'Spotify' -or [KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnApp),$normal)){throw 'Fn installed-app action rejected'}
@@ -700,6 +715,10 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if($tabs.TabPages.Count -ne 7 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
       if($tabs.TabPages[0] -ne $quickTab -or !$qAdd -or !$qFn -or !$qPair -or !$qeSave -or $qList.Items.Count -ne 1){throw 'Quick setup landing missing'}
       $quickStart=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false}
+      $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
+      if(!$quickBrowser.ShortcutsEnabled -or $quickBrowser.ShortcutRules.Count -ne 3 -or !($quickBrowser.ShortcutRules | Where-Object {$_.Key -eq 172 -and $_.Action -eq 'BrightnessDown'})){throw 'BrowserHome quick plan failed or lost Insert pair'}
+      $quickBrowserApp=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
+      if(!$quickBrowserApp.AdvancedEnabled -or $quickBrowserApp.AdvancedRules[0].Key -ne 172){throw 'BrowserHome app mapping failed'}
       $quickApp=New-QuickPlan $quickStart 'Shortcut' 181 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
       if(!$quickApp.AdvancedEnabled -or $quickApp.AdvancedRules.Count -ne 1 -or $quickApp.AdvancedRules[0].AppName -ne 'Spotify' -or $quickApp.ShortcutRules.Count -ne 2 -or $quickStart.AdvancedRules.Count){throw 'Quick app mapping mutated original or lost screenshot pair'}
       $quickFn=New-QuickPlan $quickStart 'Fn' 181 0 112 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
@@ -724,6 +743,15 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if(!$qeSave.Enabled -or $qePreview.Text -notmatch 'Fn \+ F1' -or (Normal-RuleSignature $script:cfg.ShortcutRules) -cne $qsBefore){throw 'Quick Fn live preview incorrect or mutated original'}
       $qeOther.SetCapture(181,0);Refresh-QuickEditor
       if($qeSave.Enabled){throw 'Quick editor enabled Save without different Fn outputs'}
+      $script:qeKind='Shortcut';$qeKey.SetCapture(172,0);Refresh-QuickEditor
+      if(!$qeSave.Enabled -or $qePreview.Text -notmatch 'BrowserHome'){throw 'BrowserHome quick editor cannot save'}
+      $qeKey.SetCommandCapture(172);Refresh-QuickEditor
+      if($qeSave.Enabled){throw 'Application-command-only BrowserHome incorrectly enabled Save'}
+      $qeKey.SetCapture(172,0);Refresh-QuickEditor
+      if(!$qeSave.Enabled){throw 'Real BrowserHome capture did not clear command-only warning'}
+      $script:qeInitializing=$true;$script:qeKind='Fn';$script:qeProbeOk=$true;$qeKey.SetCapture(121,0);$qeOther.SetCapture(172,0);$script:qeInitializing=$false
+      Refresh-QuickEditor
+      if(!$qeSave.Enabled -or $qePreview.Text -notmatch 'Fn \+ F10' -or $qePreview.Text -notmatch 'BrowserHome'){throw 'F10 BrowserHome Fn preview failed'}
       Write-Host 'Quick setup controls, app selection plan, saved Fn action edit, screenshot pair preservation, conflict/ambiguity gates and non-mutating preview passed (no hooks or app launch).'
       # Search is literal; filtered list mutations target original identities, not row numbers.
       if(!(Test-RuleSearch 'Win + Insert Save PNG' 'win ins save') -or (Test-RuleSearch 'Win + Insert' '*')){throw 'Literal shortcut search failed'}

@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.1 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.2 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.1 Beta' 500 29 126 26
+$ver=Label '4.1.2 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -872,14 +872,20 @@ namespace KeySwitch21 {
       if(Focused){if(!Navigate(e.KeyData))Detect(e.KeyData);e.Handled=true;e.SuppressKeyPress=true;return;}
       base.OnKeyDown(e);
     }
+    // Browser commands 1–7 and media/launch commands 8–18 correspond to VK 166–183.
+    // An application command alone is not proof of a globally interceptable key.
+    public static uint AppCommandKey(int command){return command>=1&&command<=18?(uint)(165+command):0;}
+    public void SetCommandCapture(uint key){
+      CapturedKey=key;CapturedModifiers=0;MediaCommand=true;
+      Text=HotkeyWindow.Describe(key,0)+"（僅應用程式指令）";
+    }
     protected override void WndProc(ref Message m) {
       if(Focused && m.Msg==0x0319) {
         int cmd=(int)((m.LParam.ToInt64()>>16)&0xFFF);
-        uint key=0;
-        switch(cmd){case 8:key=173;break;case 9:key=174;break;case 10:key=175;break;case 11:key=176;break;case 12:key=177;break;case 13:key=178;break;case 14:key=179;break;case 15:key=180;break;case 16:key=181;break;case 17:key=182;break;case 18:key=183;break;}
+        uint key=AppCommandKey(cmd);
         if(key!=0){
           if(ProbeOnly){if(CapturedKey==0){MediaCommand=true;Text="僅多媒體指令，等待實體按鍵";}}
-          else{SetCapture(key,0);MediaCommand=true;Text+="（可能僅為多媒體事件）";}
+          else{SetCommandCapture(key);}
           m.Result=new IntPtr(1);return;
         }
       }
@@ -1568,7 +1574,7 @@ namespace KeySwitch21 {
     }
     public static bool AllowedKey(uint key,uint mods) {
       if(mods>15||key==123)return false; // F12 is reserved by Windows.
-      if((key>=112&&key<=135)||key==45||key==36||key==35||key==33||key==34||key==19||key==145||(key>=173&&key<=183)||key==44)return true;
+      if((key>=112&&key<=135)||key==45||key==36||key==35||key==33||key==34||key==19||key==145||(key>=166&&key<=183)||key==44)return true;
       // Ordinary typing keys may never be swallowed by a bare key or Shift-only binding.
       if((mods&11)==0)return false;
       if(((key>=48&&key<=57)||(key>=65&&key<=90))||(key>=96&&key<=111)||(key>=186&&key<=222))return true;
@@ -2172,6 +2178,7 @@ function Open-Shot{
 function Edit-Rule([bool]$replace){
   try{
     if(!$shotCapture.CapturedKey){throw '請先點選按鍵欄，再按下要設定的按鍵或 Fn 組合。'}
+    if($shotCapture.MediaCommand){throw '僅收到應用程式指令，請改用可辨識的實體按鍵。'}
     if($replace -and $shotList.SelectedIndex -lt 0){throw '請先選擇要修改的規則。'}
     $rule=New-Object KeySwitch21.ShortcutRule
     $rule.Key=$shotCapture.CapturedKey;$rule.Modifiers=$shotCapture.CapturedModifiers;$rule.Action=$script:shortcutActions[[string]$shotAction.SelectedItem]
@@ -2803,6 +2810,7 @@ $vPair.Add_Click({$pairMenu.Show($vPair,(New-Object Drawing.Point(0,$vPair.Heigh
 $vSave.Add_Click({
   try{
     if(!$vCapture.CapturedKey){throw 'Select or capture a key first.'}
+    if($vCapture.MediaCommand){throw (L '僅收到應用程式指令，無法確認可攔截。' 'Application command only; interceptable key not confirmed.')}
     $r=New-Object KeySwitch21.ShortcutRule;$r.Key=$vCapture.CapturedKey;$r.Modifiers=$vCapture.CapturedModifiers;$r.Action=$script:shortcutActions[[string]$vActions.SelectedItem]
     $old=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {$_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers})
     if($old.Count -gt 0 -and $old[0].Action -ne $r.Action -and [Windows.Forms.MessageBox]::Show((L '此組合已配對其他功能，確定替換？' 'This combination already has an action. Replace it?'),'LAYR','YesNo','Question') -ne 'Yes'){return}
@@ -3116,6 +3124,7 @@ function Load-Advanced{
 function Edit-Advanced([bool]$replace){
   try{
     if(!$aCapture.CapturedKey){throw 'Capture a shortcut first.'}
+    if($aCapture.MediaCommand){throw (L '僅收到應用程式指令，無法確認可攔截。' 'Application command only; interceptable key not confirmed.')}
     $r=New-Object KeySwitch21.AdvancedRule
     $r.Key=$aCapture.CapturedKey;$r.Modifiers=$aCapture.CapturedModifiers;$r.Gesture=[string]$aGesture.SelectedItem;$r.Action=$script:advActions[[string]$aAction.SelectedItem];$r.Scope=$aScope.Text.Trim()
     $r.Payload=if($r.Action -in @('Launch','LaunchApp','Macro')){$aPayload.Text.Trim()}elseif($r.Action -eq 'Text'){$aPayload.Text}else{''}
@@ -3350,6 +3359,7 @@ function Refresh-QuickEditor{
   $qePick.Enabled=$action -eq 'LaunchApp'
   $qeSave.Enabled=$false
   $label=if(!$action){L '請選擇功能' 'Choose an action'}elseif($action -eq 'LaunchApp'){if($script:qeApp){(L '開啟 ' 'Open ')+$script:qeAppName}else{L '尚未選擇應用程式' 'Choose an app'}}else{Action-Name $action}
+  if($qeKey.MediaCommand -or ($fn -and $qeOther.MediaCommand)){$qePreview.Text=L '只收到應用程式指令，無法確認可全域攔截。請重新按鍵或改用其他鍵。' 'Application command only. A global key cannot be confirmed. Try another key.';return}
   if(!$qeKey.CapturedKey){$qePreview.Text=(L '請先點上方欄位，按下想設定的鍵。' 'Click the first field and press your key.');return}
   if($fn -and !$qeOther.CapturedKey){$qePreview.Text=(L '已辨識單按。接著點第二欄，按住 Fn 再按同一顆鍵。' 'First signal detected. Click the second field, hold Fn and press the same key.');return}
   if($fn){
@@ -3357,10 +3367,12 @@ function Refresh-QuickEditor{
     $row=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow($qeKey.CapturedKey,$qeOther.CapturedKey,'Mute')
     if(!$row){$qePreview.Text=L '兩種訊號相同或不支援。請重新按同一顆 F 鍵；若仍相同，無法反轉。' 'The signals are identical or unsupported. Try the same F key again; firmware may not support inversion.';return}
     $name=[KeySwitch21.HotkeyWindow]::Describe($row.Key,0)
-    $qePreview.Text="$name → $label"+[Environment]::NewLine+"Fn + $name → $name"
+    $first=[KeySwitch21.HotkeyWindow]::Describe($qeKey.CapturedKey,0);$second=[KeySwitch21.HotkeyWindow]::Describe($qeOther.CapturedKey,0)
+    $qePreview.Text="$name ($first) → $label"+[Environment]::NewLine+"Fn + $name ($second) → $name"
   }else{
-    if(![KeySwitch21.HotkeyWindow]::AllowedKey($qeKey.CapturedKey,$qeKey.CapturedModifiers)){$qePreview.Text=L '請選擇功能鍵、Ins 或 Ctrl／Alt／Win 組合鍵。' 'Choose a function key, Insert or a Ctrl/Alt/Win chord.';return}
+    if(![KeySwitch21.HotkeyWindow]::AllowedKey($qeKey.CapturedKey,$qeKey.CapturedModifiers)){$qePreview.Text=L '請選功能鍵、Ins、瀏覽器／多媒體鍵，或 Ctrl／Alt／Win 組合。' 'Choose function, Insert, browser/media keys or a Ctrl/Alt/Win chord.';return}
     $qePreview.Text=[KeySwitch21.HotkeyWindow]::Describe($qeKey.CapturedKey,$qeKey.CapturedModifiers)+' → '+$label
+    if($qeKey.CapturedKey -ge 166 -and $qeKey.CapturedKey -le 172){$qePreview.Text+=[Environment]::NewLine+(L '已辨識瀏覽器快捷鍵。若要交換單按與 Fn，請使用功能鍵設定。' 'Browser key detected. To swap plain/Fn, use function-key setup.')}
   }
   if($action -eq 'LaunchApp' -and !$script:qeApp){return}
   $qeSave.Enabled=[bool]$action
@@ -3400,8 +3412,8 @@ function Open-QuickEditor([string]$kind,$selection){
     $script:qeInitializing=$true;$script:qeKind=$kind;$script:qeSelected=$selection;$script:qeApp='';$script:qeAppName='';$script:qeProbeOk=$false
     $fn=$kind -eq 'Fn'
     $qeTitle.Text=if($fn){L '設定功能鍵（F1–F12）' 'Customize F1–F12'}else{L '設定快捷鍵' 'Customize a shortcut'}
-    $qeHelp.Text=if($fn){L '單按執行你想要的功能；Fn 加同一鍵，保留原本 F1–F12。只需首次辨識。' 'Plain press runs your action. Fn plus the same key keeps original F1–F12. Identify once.'}else{L '按下想修改的鍵或組合鍵，再選擇功能。' 'Press the key or chord you want to change, then choose its action.'}
-    $qeKeyLabel.Text=if($fn){L '① 單按想設定的 F 鍵' '① Press the function key normally'}else{L '① 按下快捷鍵（例如 Ins、Ctrl + F2）' '① Press a shortcut (e.g. Insert, Ctrl + F2)'}
+    $qeHelp.Text=if($fn){L '按同一顆鍵的兩種按法；例如 F10 與 BrowserHome。首次辨識後即可修改動作。' 'Press both forms of one key, e.g. F10 and BrowserHome. Identify once.'}else{L '按下想修改的鍵或組合鍵，再選擇功能。' 'Press the key or chord you want to change, then choose its action.'}
+    $qeKeyLabel.Text=if($fn){L '① 單按想設定的 F 鍵' '① Press the function key normally'}else{L '① 按下快捷鍵（含 Fn 組合、瀏覽器及多媒體鍵）' '① Press a shortcut (including Fn, browser or media keys)'}
     $qeActionLabel.Text=if($fn){L '③ 單按時要執行什麼？' '③ What should a plain press do?'}else{L '② 選擇功能' '② Choose an action'}
     $qeOther.Visible=$fn;$qeOtherLabel.Visible=$fn
     $offset=if($fn){0}else{-69}
@@ -3543,7 +3555,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.1 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.2 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3590,7 +3602,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.1 Beta'
+    'LAYR 4.1.2 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3680,7 +3692,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.1'){
+    if($latest -gt [version]'4.1.2'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
