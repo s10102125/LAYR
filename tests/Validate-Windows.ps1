@@ -752,6 +752,28 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $script:qeInitializing=$true;$script:qeKind='Fn';$script:qeProbeOk=$true;$qeKey.SetCapture(121,0);$qeOther.SetCapture(172,0);$script:qeInitializing=$false
       Refresh-QuickEditor
       if(!$qeSave.Enabled -or $qePreview.Text -notmatch 'Fn \+ F10' -or $qePreview.Text -notmatch 'BrowserHome'){throw 'F10 BrowserHome Fn preview failed'}
+      $hjSpecs=@(Get-HJ821Presets)
+      if(!$qHJ -or $hjMenu.Items.Count -ne 11 -or $hjSpecs.Count -ne 10){throw 'HJ-821 preset menu missing'}
+      foreach($spec in $hjSpecs){
+        if(![KeySwitch21.HotkeyWindow]::AllowedKey($spec.VK,0)){throw 'HJ-821 preset not allowed'}
+        $draft=New-QuickPlan $quickStart 'Shortcut' $spec.VK 0 0 'Mute' ''
+        if($draft.ShortcutRules.Count -ne 3 -or $quickStart.ShortcutRules.Count -ne 2){throw 'HJ-821 preset mutated existing screenshot rules'}
+      }
+      if(($hjSpecs|Where-Object F -eq 1).VK -ne 181 -or ($hjSpecs|Where-Object F -eq 9).VK -ne 180 -or ($hjSpecs|Where-Object F -eq 10).VK -ne 172){throw 'HJ-821 key legend mapping regression'}
+      $script:qeInitializing=$true;$script:qeKind='Shortcut';$script:qePreset=($hjSpecs|Where-Object F -eq 9);$qeKey.SetCapture(0,0);$qeOther.SetCapture(0,0);$qeAction.SelectedIndex=-1
+      Initialize-HJ821Draft $script:qePreset $false
+      $qeAction.SelectedIndex=0;$script:qeInitializing=$false;Refresh-QuickEditor
+      if(!$qeSave.Enabled -or $qeKey.CapturedKey -ne 180 -or $qePreview.Text -notmatch 'Fn \+ F9' -or $qePreview.Text -notmatch 'LaunchMail'){throw 'HJ-821 direct preset not prefilled'}
+      $qeKey.SetCapture(172,0);Refresh-QuickEditor
+      if($qePreview.Text -match 'Fn \+ F9' -or $qePreview.Text -notmatch 'BrowserHome'){throw 'Corrected preset mislabeled'}
+      $script:qeInitializing=$true;$script:qeKind='Fn';$script:qePreset=($hjSpecs|Where-Object F -eq 10);$qeKey.SetCapture(0,0);$qeOther.SetCapture(0,0);$script:qeProbeOk=$true
+      Initialize-HJ821Draft $script:qePreset $true
+      $script:qeInitializing=$false;Refresh-QuickEditor
+      if($qeSave.Enabled -or $qeKey.CapturedKey -or $qeOther.CapturedKey){throw 'Inferred HJ-821 Fn pair bypassed physical calibration'}
+      $qeKey.SetCapture(121,0);$qeOther.SetCapture(172,0);$qeAction.SelectedIndex=0;Refresh-QuickEditor
+      if(!$qeSave.Enabled -or $qePreview.Text -notmatch 'Fn \+ F10'){throw 'HJ-821 verified Fn pair failed'}
+      $script:qePreset=$null
+      Write-Host 'HJ-821 prefilled shortcut menu, actual signal correction, manual Fn verification and screenshot rule isolation passed.'
       Write-Host 'Quick setup controls, app selection plan, saved Fn action edit, screenshot pair preservation, conflict/ambiguity gates and non-mutating preview passed (no hooks or app launch).'
       # Search is literal; filtered list mutations target original identities, not row numbers.
       if(!(Test-RuleSearch 'Win + Insert Save PNG' 'win ins save') -or (Test-RuleSearch 'Win + Insert' '*')){throw 'Literal shortcut search failed'}
