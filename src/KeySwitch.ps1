@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.2 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.3 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.2 Beta' 500 29 126 26
+$ver=Label '4.1.3 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -3221,9 +3221,39 @@ $aApply.Add_Click({
 $quickHeading=Studio-Label $quickTab (L '讓鍵盤照你的方式運作' 'Make your keyboard work your way') 18 16 808 36
 $quickHeading.Font=New-Object Drawing.Font('Microsoft JhengHei UI',16,[Drawing.FontStyle]::Bold)
 $null=Studio-Label $quickTab (L '選擇想做的事，設定一次即可。' 'Choose what you want to do. Set it up once.') 18 57 808 27
-$qAdd=Studio-Button $quickTab (L '＋ 新增快捷鍵' '+ Add shortcut') 18 94 258 52
-$qFn=Studio-Button $quickTab (L '設定 F1–F12 功能' 'Set F1–F12 functions') 290 94 260 52
-$qPair=Studio-Button $quickTab (L '快速設定截圖鍵' 'Set screenshot keys') 564 94 262 52
+$qAdd=Studio-Button $quickTab (L '＋ 新增快捷鍵' '+ Add shortcut') 18 94 190 52
+$qFn=Studio-Button $quickTab (L '功能鍵／Fn' 'Function keys / Fn') 220 94 190 52
+$qPair=Studio-Button $quickTab (L '設定截圖鍵' 'Screenshot keys') 422 94 190 52
+$qHJ=Studio-Button $quickTab (L '宏晉 HJ-821' 'HONGJIN HJ-821') 624 94 202 52
+Name-Control $qHJ '宏晉 HJ-821 預填快捷鍵' 'HONGJIN HJ-821 shortcut presets'
+# These are suggested Windows VK values based on the published key legends, not device detection.
+# F11/F12 are deliberately left to physical capture; different firmware can emit other signals.
+function Get-HJ821Presets{
+  @(
+    [pscustomobject]@{F=1;VK=181;Label=(L '音樂播放器' 'Media player');Suggested='LaunchApp'},
+    [pscustomobject]@{F=2;VK=174;Label=(L '音量減少' 'Volume down');Suggested=''},
+    [pscustomobject]@{F=3;VK=175;Label=(L '音量增加' 'Volume up');Suggested=''},
+    [pscustomobject]@{F=4;VK=173;Label=(L '靜音' 'Mute');Suggested=''},
+    [pscustomobject]@{F=5;VK=178;Label=(L '停止播放' 'Stop media');Suggested=''},
+    [pscustomobject]@{F=6;VK=177;Label=(L '上一首' 'Previous track');Suggested=''},
+    [pscustomobject]@{F=7;VK=179;Label=(L '播放／暫停' 'Play / pause');Suggested=''},
+    [pscustomobject]@{F=8;VK=176;Label=(L '下一首' 'Next track');Suggested=''},
+    [pscustomobject]@{F=9;VK=180;Label=(L '電子郵件' 'Email');Suggested=''},
+    [pscustomobject]@{F=10;VK=172;Label=(L '瀏覽器首頁' 'Browser home');Suggested='BrightnessDown'}
+  )
+}
+$hjMenu=New-Object Windows.Forms.ContextMenuStrip
+foreach($spec in @(Get-HJ821Presets)){
+  $parentItem=$hjMenu.Items.Add(('Fn + F'+$spec.F+' · '+$spec.Label))
+  $directItem=$parentItem.DropDownItems.Add((L '只改 Fn 組合' 'Change Fn chord only'))
+  $directItem.Tag=[pscustomobject]@{Kind='Shortcut';Preset=$spec}
+  $directItem.Add_Click({param($sender,$e) Open-QuickEditor $sender.Tag.Kind $null $sender.Tag.Preset})
+  $swapItem=$parentItem.DropDownItems.Add((L '反轉單按與 Fn' 'Swap plain / Fn'))
+  $swapItem.Tag=[pscustomobject]@{Kind='Fn';Preset=$spec}
+  $swapItem.Add_Click({param($sender,$e) Open-QuickEditor $sender.Tag.Kind $null $sender.Tag.Preset})
+}
+$hjManual=$hjMenu.Items.Add((L 'F11／F12 或其他鍵：手動辨識' 'F11 / F12 or other keys: manual capture'))
+$hjManual.Add_Click({Open-QuickEditor 'Fn' $null})
 Style-Button $qAdd $true
 $null=Studio-Label $quickTab (L '已設定的快捷鍵' 'Your shortcuts') 18 168 808 26
 $qList=New-Object Windows.Forms.ListView
@@ -3347,7 +3377,22 @@ $qeCancel=Studio-Button $quickForm (L '取消' 'Cancel') 440 436 146 36
 $quickForm.CancelButton=$qeCancel
 Name-Control $qeKey '按下想設定的快捷鍵' 'Press the shortcut you want'
 Name-Control $qeOther '按住 Fn 再按同一顆鍵' 'Hold Fn and press the same key'
-$script:qeKind='Shortcut';$script:qeApp='';$script:qeAppName='';$script:qeSelected=$null;$script:qeInitializing=$false;$script:qeProbeOk=$false;$script:qePauseAtOpen=0L
+$script:qeKind='Shortcut';$script:qeApp='';$script:qeAppName='';$script:qeSelected=$null;$script:qeInitializing=$false;$script:qeProbeOk=$false;$script:qePauseAtOpen=0L;$script:qePreset=$null
+function Initialize-HJ821Draft($preset,[bool]$swap){
+  if(!$preset){return}
+  $name='F'+$preset.F
+  $expected=[KeySwitch21.HotkeyWindow]::Describe([uint32]$preset.VK,0)
+  $qeTitle.Text='HJ-821 | '+$(if($swap){$name+' / Fn + '+$name}else{'Fn + '+$name})
+  if($swap){
+    # Never turn inferred pairs into calibrated Fn rules. The physical probe must fill both fields.
+    $qeHelp.Text=(L "請單按 $name，再按 Fn + $name（預期 $expected）。兩個實體訊號不同才可儲存。" "Press $name then Fn + ${name} (expected $expected). Two distinct physical keys required.")
+  }else{
+    $qeHelp.Text=(L "依原廠功能預填 $expected，未保證實機輸出。可重新按 Fn + $name 確認或改鍵。" "Prefilled $expected from the key legend, not hardware-verified. Press Fn + $name to correct.")
+    $qeKey.SetCapture([uint32]$preset.VK,0)
+  }
+  if($preset.Suggested -eq 'LaunchApp'){$qeAction.SelectedIndex=$qeActions.Count-1}
+  elseif($preset.Suggested -and ($script:shortcutActions.Values -contains $preset.Suggested)){$qeAction.SelectedItem=Action-Name $preset.Suggested}
+}
 function Get-QuickAction{
   if($qeAction.SelectedIndex -lt 0){return $null}
   if($qeAction.SelectedIndex -eq ($qeActions.Count-1)){return 'LaunchApp'}
@@ -3371,7 +3416,10 @@ function Refresh-QuickEditor{
     $qePreview.Text="$name ($first) → $label"+[Environment]::NewLine+"Fn + $name ($second) → $name"
   }else{
     if(![KeySwitch21.HotkeyWindow]::AllowedKey($qeKey.CapturedKey,$qeKey.CapturedModifiers)){$qePreview.Text=L '請選功能鍵、Ins、瀏覽器／多媒體鍵，或 Ctrl／Alt／Win 組合。' 'Choose function, Insert, browser/media keys or a Ctrl/Alt/Win chord.';return}
-    $qePreview.Text=[KeySwitch21.HotkeyWindow]::Describe($qeKey.CapturedKey,$qeKey.CapturedModifiers)+' → '+$label
+    $actual=[KeySwitch21.HotkeyWindow]::Describe($qeKey.CapturedKey,$qeKey.CapturedModifiers)
+    if($script:qePreset -and $qeKey.CapturedKey -eq $script:qePreset.VK -and !$qeKey.CapturedModifiers){
+      $qePreview.Text=('Fn + F'+$script:qePreset.F+' ('+$actual+') → '+$label)
+    }else{$qePreview.Text=$actual+' → '+$label}
     if($qeKey.CapturedKey -ge 166 -and $qeKey.CapturedKey -le 172){$qePreview.Text+=[Environment]::NewLine+(L '已辨識瀏覽器快捷鍵。若要交換單按與 Fn，請使用功能鍵設定。' 'Browser key detected. To swap plain/Fn, use function-key setup.')}
   }
   if($action -eq 'LaunchApp' -and !$script:qeApp){return}
@@ -3404,12 +3452,12 @@ $qeSave.Add_Click({
     $quickForm.DialogResult='OK'
   }catch{$qeStatus.Text=((L '未儲存：' 'Not saved: ')+$_.Exception.Message)}
 })
-function Open-QuickEditor([string]$kind,$selection){
+function Open-QuickEditor([string]$kind,$selection,$preset=$null){
   if(!$script:shotHelper){State '快捷鍵元件不可用，請重新安裝。';return}
   $wasEditing=[bool]$script:shortcutEditing;$script:shortcutEditing=$true;$script:shotHelper.Stop()
   try{
     $script:qePauseAtOpen=if(Test-Path -LiteralPath $fnPause){(Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks}else{0L}
-    $script:qeInitializing=$true;$script:qeKind=$kind;$script:qeSelected=$selection;$script:qeApp='';$script:qeAppName='';$script:qeProbeOk=$false
+    $script:qeInitializing=$true;$script:qeKind=$kind;$script:qeSelected=$selection;$script:qeApp='';$script:qeAppName='';$script:qeProbeOk=$false;$script:qePreset=$preset
     $fn=$kind -eq 'Fn'
     $qeTitle.Text=if($fn){L '設定功能鍵（F1–F12）' 'Customize F1–F12'}else{L '設定快捷鍵' 'Customize a shortcut'}
     $qeHelp.Text=if($fn){L '按同一顆鍵的兩種按法；例如 F10 與 BrowserHome。首次辨識後即可修改動作。' 'Press both forms of one key, e.g. F10 and BrowserHome. Identify once.'}else{L '按下想修改的鍵或組合鍵，再選擇功能。' 'Press the key or chord you want to change, then choose its action.'}
@@ -3434,17 +3482,19 @@ function Open-QuickEditor([string]$kind,$selection){
       $script:qeProbeOk=$script:shotHelper.StartFunctionProbe($qeKey,$qeOther)
       if(!$script:qeProbeOk){$qeStatus.Text=L '無法啟動按鍵辨識，請取消後重開 LAYR。' 'Key detection unavailable. Cancel and reopen LAYR.'}
     }
+    if($preset -and !$selection){Initialize-HJ821Draft $preset $fn}
     $script:qeInitializing=$false;Refresh-QuickEditor
     $quickForm.DialogResult='None'
     $owner=if($studio.Visible){$studio}elseif($deviceOptions.Visible){$deviceOptions}else{$f}
     $result=$quickForm.ShowDialog($owner)
   }finally{
-    $script:qeInitializing=$false;$script:shotHelper.StopFunctionProbe()
+    $script:qeInitializing=$false;$script:qePreset=$null;$script:shotHelper.StopFunctionProbe()
     $script:shortcutEditing=$wasEditing
     if($studio.Visible){Refresh-Quick;Refresh-Visual;Load-Advanced;Refresh-Overview;if($result -eq 'OK'){$studioStatus.Text=L '已儲存。按「完成」返回並啟用。' 'Saved. Choose Done to return and activate.'}}
     else{Update-Shot -Force;State $shotStatus.Text}
   }
 }
+$qHJ.Add_Click({$hjMenu.Show($qHJ,(New-Object Drawing.Point(0,$qHJ.Height)))})
 $qAdd.Add_Click({Open-QuickEditor 'Shortcut' $null})
 $qFn.Add_Click({Open-QuickEditor 'Fn' $null})
 $qPair.Add_Click({$pairMenu.Show($qPair,(New-Object Drawing.Point(0,$qPair.Height)))})
@@ -3555,7 +3605,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.2 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.3 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3602,7 +3652,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.2 Beta'
+    'LAYR 4.1.3 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3692,7 +3742,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.2'){
+    if($latest -gt [version]'4.1.3'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
