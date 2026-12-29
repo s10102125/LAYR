@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.4 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.5 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.4 Beta' 500 29 126 26
+$ver=Label '4.1.5 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1218,6 +1218,48 @@ namespace KeySwitch21 {
     void heightAdjust(bool saved){ClientSize=new Size(360,saved?116:92);}
     protected override void Dispose(bool disposing){if(disposing){ClearEditor();timer.Dispose();}base.Dispose(disposing);}
   }
+  // A non-interactive, non-activating brightness indicator; not a Windows shell slider.
+  // The bar uses read-back data only, never a guessed target value.
+  public sealed class BrightnessOverlay : Form {
+    readonly System.Windows.Forms.Timer timer;
+    int percent=-1;
+    bool limited;
+    public int CurrentPercent {get{return percent;}}
+    public BrightnessOverlay(){
+      FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
+      StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
+      ClientSize=new Size(308,72);BackColor=Color.FromArgb(31,31,33);ForeColor=Color.White;
+      DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);Opacity=0.96;
+      timer=new System.Windows.Forms.Timer();timer.Interval=1800;timer.Tick+=delegate{Dismiss();};
+    }
+    protected override bool ShowWithoutActivation{get{return true;}}
+    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80|0x20;return p;}}
+    protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}base.WndProc(ref m);}
+    protected override void OnPaint(PaintEventArgs e){
+      base.OnPaint(e);
+      Graphics g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+      int pad=18, cy=ClientSize.Height/2-1;
+      using(var pen=new Pen(ForeColor,1.8F)){
+        g.DrawEllipse(pen,pad+5,cy-7,14,14);
+        for(int i=0;i<8;i++){double a=i*Math.PI/4;float x=pad+12,y=cy;g.DrawLine(pen,x+(float)Math.Cos(a)*10,y+(float)Math.Sin(a)*10,x+(float)Math.Cos(a)*13,y+(float)Math.Sin(a)*13);}
+      }
+      int left=pad+33,right=ClientSize.Width-pad;
+      string label=percent>=0?"亮度 "+percent+"%":limited?"已達亮度界限":"亮度已調整";
+      TextRenderer.DrawText(g,label,Font,new Rectangle(left,12,right-left,23),ForeColor,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+      if(percent>=0){
+        int w=right-left;
+        using(var track=new SolidBrush(Color.FromArgb(89,89,94)))g.FillRectangle(track,left,42,w,6);
+        using(var fill=new SolidBrush(Color.FromArgb(245,245,245)))g.FillRectangle(fill,left,42,(int)Math.Round(w*percent/100.0),6);
+      }
+    }
+    public void Present(int readback,bool atLimit,Rectangle area){
+      percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;
+      Location=new Point(Math.Max(area.Left,area.Left+(area.Width-Width)/2),Math.Max(area.Top,area.Bottom-Height-36));
+      Invalidate();if(!Visible)Show();timer.Stop();timer.Start();
+    }
+    public void Dismiss(){timer.Stop();Hide();}
+    protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
+  }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
     const int WM_HOTKEY=0x0312;
     const uint MOD_NOREPEAT=0x4000;
@@ -1624,6 +1666,7 @@ namespace KeySwitch21 {
     }
     public void Stop() {
       System.Threading.Interlocked.Increment(ref brightnessGeneration);
+      HideBrightnessOverlay();
       CancelSnippingTool();StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
@@ -1638,6 +1681,8 @@ namespace KeySwitch21 {
     const int BrightUnavailable=0,BrightApplied=1,BrightFailed=2,BrightLimit=3,BrightAmbiguous=4,BrightCancelled=5;
     const int WM_BRIGHTNESS_RESULT=0x8044;
     int brightnessGeneration,brightnessBusy;
+    Rectangle brightnessArea;
+    static BrightnessOverlay brightnessOverlay;
     [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wparam,IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] struct BrightnessPoint {public int X,Y;}
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct PhysicalMonitor {
@@ -1664,7 +1709,17 @@ namespace KeySwitch21 {
     public static bool BrightnessFallbackAllowed(int wmiResult,int logicalScreens,bool explicitExternal){
       return wmiResult==BrightUnavailable&&(explicitExternal||logicalScreens==1);
     }
-    static int TryWmiBrightness(int delta,Func<bool> activeRequest){
+    public static bool PlainFunctionFallbackAllowed(uint plain,uint mods,bool plainCommand,bool otherCommand,bool probeOk,bool editing){
+      return plain>=112&&plain<=122&&mods==0&&!plainCommand&&otherCommand&&probeOk&&!editing;
+    }
+    public static int BrightnessPercentage(uint min,uint current,uint max){
+      if(min>=max||current<min||current>max)return -1;
+      return (int)Math.Round(((long)current-min)*100.0/((long)max-min),MidpointRounding.AwayFromZero);
+    }
+    public static int PackBrightnessResult(int status,int percent){return (status&255)|((percent>=0&&percent<=100?percent+1:0)<<8);}
+    public static int BrightnessResultPercent(int packed){int p=(packed>>8)&255;return p>=1&&p<=101?p-1:-1;}
+    static int TryWmiBrightness(int delta,Func<bool> activeRequest,out int percent){
+      percent=-1;int count=0;
       bool attempted=false,changed=false,atLimit=false;
       try {
         var scope=new ManagementScope(@"root\WMI");
@@ -1680,7 +1735,7 @@ namespace KeySwitch21 {
           using(var methods=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE"),options))
           using(var endpoints=methods.Get()) foreach(ManagementObject endpoint in endpoints) using(endpoint){
             if(!String.Equals(id,Convert.ToString(endpoint["InstanceName"]),StringComparison.OrdinalIgnoreCase))continue;
-            if(value==current){atLimit=true;break;}
+            if(value==current){atLimit=true;count++;percent=count==1?current:-1;break;}
             if(!activeRequest())return BrightCancelled;
             using(var args=endpoint.GetMethodParameters("WmiSetBrightness")){
               args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
@@ -1689,6 +1744,22 @@ namespace KeySwitch21 {
                 if(result==null||result["ReturnValue"]==null||Convert.ToUInt32(result["ReturnValue"])!=0)return BrightFailed;
                 changed=true;
               }
+              // WMI setters can return before a panel settles. Show the measured value
+              // only when the same active endpoint reports the requested direction.
+              count++;int measured=-1;
+              try{
+                if(activeRequest()){
+                  monitor.Options.Timeout=TimeSpan.FromSeconds(2);
+                  for(int attempt=0;attempt<2&&activeRequest();attempt++){
+                    if(attempt>0)System.Threading.Thread.Sleep(80);
+                    monitor.Get();
+                    object raw=monitor["CurrentBrightness"];
+                    int after=raw==null?-1:Convert.ToInt32(raw);
+                    if(after>=0&&after<=100&&(delta>0?after>current:after<current)){measured=after;break;}
+                  }
+                }
+              }catch{}
+              percent=count==1?measured:-1;
             }
             break;
           }
@@ -1696,7 +1767,8 @@ namespace KeySwitch21 {
         return changed?BrightApplied:atLimit?BrightLimit:BrightUnavailable;
       }catch{return attempted?BrightFailed:BrightUnavailable;}
     }
-    static int TryDdcBrightness(IntPtr logicalMonitor,int delta,Func<bool> activeRequest){
+    static int TryDdcBrightness(IntPtr logicalMonitor,int delta,Func<bool> activeRequest,out int percent){
+      percent=-1;
       if(logicalMonitor==IntPtr.Zero)return BrightUnavailable;
       PhysicalMonitor[] physical=new PhysicalMonitor[1];bool attempted=false;
       try{
@@ -1708,13 +1780,15 @@ namespace KeySwitch21 {
         if(!GetMonitorCapabilities(handle,out capabilities,out temperatures)||(capabilities&2)==0)return BrightUnavailable;
         if(!GetMonitorBrightness(handle,out min,out current,out max)||min>=max||current<min||current>max)return BrightUnavailable;
         uint next=BrightnessStep(min,current,max,delta);
-        if(next==current)return BrightLimit;
+        if(next==current){percent=BrightnessPercentage(min,current,max);return BrightLimit;}
         if(!activeRequest())return BrightCancelled;
         attempted=true;
         if(!SetMonitorBrightness(handle,next))return BrightFailed;
         uint afterMin,after,afterMax;
         if(!GetMonitorBrightness(handle,out afterMin,out after,out afterMax)||afterMin!=min||afterMax!=max||after<min||after>max)return BrightFailed;
-        return delta>0?after>current?BrightApplied:BrightFailed:after<current?BrightApplied:BrightFailed;
+        bool applied=delta>0?after>current:after<current;
+        if(applied)percent=BrightnessPercentage(min,after,max);
+        return applied?BrightApplied:BrightFailed;
       }catch{return attempted?BrightFailed:BrightUnavailable;}
       finally{if(physical[0].Handle!=IntPtr.Zero){try{DestroyPhysicalMonitor(physical[0].Handle);}catch{}}}
     }
@@ -1722,25 +1796,34 @@ namespace KeySwitch21 {
       if(System.Threading.Interlocked.Exchange(ref brightnessBusy,1)!=0)return;
       int generation=System.Threading.Volatile.Read(ref brightnessGeneration);
       IntPtr target=Handle, monitor=IntPtr.Zero;int logicalScreens=0;
-      try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
+      try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;brightnessArea=Screen.FromPoint(p).WorkingArea;monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
       catch{} // WMI can still work even if no desktop screen is discoverable.
       System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused){
         Func<bool> activeRequest=delegate{return System.Threading.Volatile.Read(ref brightnessGeneration)==generation;};
-        int result=BrightUnavailable;
+        int result=BrightUnavailable,percent=-1;
         try{
           if(activeRequest()){
-            if(!externalOnly)result=TryWmiBrightness(delta,activeRequest);
-            if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly))result=TryDdcBrightness(monitor,delta,activeRequest);
+            if(!externalOnly)result=TryWmiBrightness(delta,activeRequest,out percent);
+            if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly))result=TryDdcBrightness(monitor,delta,activeRequest,out percent);
             else if(result==BrightUnavailable&&logicalScreens>1)result=BrightAmbiguous;
           }
-          if(activeRequest())PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(result),new IntPtr(generation));
+          if(activeRequest())PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(PackBrightnessResult(result,percent)),new IntPtr(generation));
         }catch{}finally{System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
       });
     }
-    void ShowBrightnessResult(int result){
-      // Non-modal feedback on the UI thread. Never leave a MessageBox blocking input.
-      if(result==BrightApplied||result==BrightCancelled)return;
-      if(result==BrightLimit){ShowDeviceFeedback("亮度","已達亮度調整界限","已達目前螢幕的安全亮度範圍。");return;}
+    static void HideBrightnessOverlay(){if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed&&brightnessOverlay.Visible){try{brightnessOverlay.Dismiss();DwmFlush();}catch{}}}
+    void ShowBrightnessResult(int packed){
+      int result=packed&255;
+      if(result==BrightCancelled)return;
+      if(result==BrightApplied||result==BrightLimit){
+        try{
+          if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=new BrightnessOverlay();
+          Rectangle area=brightnessArea.Width>0?brightnessArea:Screen.FromPoint(Cursor.Position).WorkingArea;
+          brightnessOverlay.Present(BrightnessResultPercent(packed),result==BrightLimit,area);
+        }catch{}
+        return;
+      }
+      HideBrightnessOverlay();
       if(result==BrightAmbiguous){ShowDeviceFeedback("亮度","請選擇螢幕","多螢幕時可設定外接亮度（游標所在），不會任意更動其他螢幕。");return;}
       if(result==BrightFailed){ShowDeviceFeedback("亮度","調整結果未確認","請確認 Windows 亮度滑桿或螢幕 DDC/CI 設定。");return;}
       ShowDeviceFeedback("亮度","這個螢幕未提供亮度控制","內建螢幕請檢查顯示驅動；外接螢幕請確認 DDC/CI 已開啟。");
@@ -1927,6 +2010,7 @@ namespace KeySwitch21 {
     static ScreenshotToast feedback, keyboardFeedback;
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
     static void HideCaptureFeedback(){
+      HideBrightnessOverlay();
       if(feedback!=null&&feedback.Visible){try{feedback.Dismiss();DwmFlush();}catch{}}
     }
     public static bool CaptureNoticesEnabled=true;
@@ -2042,7 +2126,7 @@ namespace KeySwitch21 {
       }
       base.WndProc(ref m);
     }
-    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(feedback!=null){feedback.Dispose();feedback=null;}if(keyboardFeedback!=null){keyboardFeedback.Dispose();keyboardFeedback=null;}DestroyHandle(); }
+    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(feedback!=null){feedback.Dispose();feedback=null;}if(keyboardFeedback!=null){keyboardFeedback.Dispose();keyboardFeedback=null;}if(brightnessOverlay!=null){brightnessOverlay.Dispose();brightnessOverlay=null;}DestroyHandle(); }
   }
 }
 '@
@@ -3457,6 +3541,8 @@ $qeAction=Studio-Combo $quickForm 24 280 388 $qeActions
 $qePick=Studio-Button $quickForm (L '選擇應用程式' 'Choose app') 424 278 162 34
 $qePreview=Studio-Label $quickForm '' 24 326 562 52
 $qeStatus=Studio-Label $quickForm '' 24 383 562 43
+$qePlainOnly=Studio-Button $quickForm (L '只改單按 F 鍵' 'Change plain F-key only') 24 385 268 34
+$qePlainOnly.Visible=$false
 $qeSave=Studio-Button $quickForm (L '儲存' 'Save') 24 436 268 36
 Style-Button $qeSave $true
 $qeCancel=Studio-Button $quickForm (L '取消' 'Cancel') 440 436 146 36
@@ -3488,9 +3574,15 @@ function Refresh-QuickEditor{
   if($script:qeInitializing -or !$script:shotHelper){return}
   $fn=$script:qeKind -eq 'Fn';$action=Get-QuickAction
   $qePick.Enabled=$action -eq 'LaunchApp'
-  $qeSave.Enabled=$false
+  $qeSave.Enabled=$false;$qePlainOnly.Visible=$false
   $label=if(!$action){L '請選擇功能' 'Choose an action'}elseif($action -eq 'LaunchApp'){if($script:qeApp){(L '開啟 ' 'Open ')+$script:qeAppName}else{L '尚未選擇應用程式' 'Choose an app'}}else{Action-Name $action}
-  if($qeKey.MediaCommand -or ($fn -and $qeOther.MediaCommand)){$qePreview.Text=L '只收到應用程式指令，無法確認可全域攔截。請重新按鍵或改用其他鍵。' 'Application command only. A global key cannot be confirmed. Try another key.';return}
+  if($qeKey.MediaCommand -or ($fn -and $qeOther.MediaCommand)){
+    if($fn -and [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed($qeKey.CapturedKey,$qeKey.CapturedModifiers,$qeKey.MediaCommand,$qeOther.MediaCommand,$script:qeProbeOk,[bool]$script:qeSelected)){
+      $qePreview.Text=L 'Fn 組合只有多媒體指令，無法安全反轉。可改為只設定單按，Fn 組合仍保持原功能。' 'Fn sends only an app command. Change the plain key instead; Fn keeps its original action.'
+      $qePlainOnly.Visible=$true
+    }else{$qePreview.Text=L '只收到應用程式指令，無法確認可全域攔截。請改用其他可辨識的快捷鍵。' 'Application command only; a global key cannot be confirmed. Choose another shortcut.'}
+    return
+  }
   if(!$qeKey.CapturedKey){$qePreview.Text=(L '請先點上方欄位，按下想設定的鍵。' 'Click the first field and press your key.');return}
   if($fn -and !$qeOther.CapturedKey){$qePreview.Text=(L '已辨識單按。接著點第二欄，按住 Fn 再按同一顆鍵。' 'First signal detected. Click the second field, hold Fn and press the same key.');return}
   if($fn){
@@ -3513,6 +3605,22 @@ function Refresh-QuickEditor{
 }
 $qeKey.Add_TextChanged({Refresh-QuickEditor});$qeOther.Add_TextChanged({Refresh-QuickEditor})
 $qeAction.Add_SelectedIndexChanged({Refresh-QuickEditor})
+$qePlainOnly.Add_Click({
+  if(!$qePlainOnly.Visible -or $script:qeKind -ne 'Fn' -or ![KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed($qeKey.CapturedKey,$qeKey.CapturedModifiers,$qeKey.MediaCommand,$qeOther.MediaCommand,$script:qeProbeOk,[bool]$script:qeSelected)){return}
+  $script:qeInitializing=$true
+  try{
+    $script:shotHelper.StopFunctionProbe()
+    $script:qeKind='Shortcut';$script:qePreset=$null;$qeKey.ProbeOnly=$false;$qeOther.ProbeOnly=$false
+    $qeOther.SetCapture(0,0);$qeOther.Visible=$false;$qeOtherLabel.Visible=$false;$qePlainOnly.Visible=$false
+    $qeTitle.Text=L '只設定單按功能鍵' 'Customize plain function key'
+    $qeHelp.Text=L '此設定會影響所有鍵盤的相同按鍵；Fn 組合維持原本功能，並未反轉。' 'Affects the same key on all keyboards; Fn keeps its original action. This is not inversion.'
+    $qeKeyLabel.Text=L '① 單按功能鍵' '① Plain function key'
+    $qeActionLabel.Text=L '② 選擇功能' '② Choose an action'
+    $qeKey.Enabled=$false;$qeStatus.Text=''
+    $qeActionLabel.Top=182;$qeAction.Top=211;$qePick.Top=209;$qePreview.Top=257;$qeStatus.Top=314;$qeSave.Top=367;$qeCancel.Top=367
+    $quickForm.ClientSize=New-Object Drawing.Size(610,415)
+  }finally{$script:qeInitializing=$false;Refresh-QuickEditor}
+})
 $qePick.Add_Click({
   try{$app=Open-InstalledAppPicker $quickForm;if($app){$script:qeApp=$app.Id;$script:qeAppName=$app.Name;Refresh-QuickEditor}}
   catch{$qeStatus.Text=$_.Exception.Message}
@@ -3553,7 +3661,7 @@ function Open-QuickEditor([string]$kind,$selection,$preset=$null){
     $offset=if($fn){0}else{-69}
     $qeActionLabel.Top=251+$offset;$qeAction.Top=280+$offset;$qePick.Top=278+$offset;$qePreview.Top=326+$offset;$qeStatus.Top=383+$offset;$qeSave.Top=436+$offset;$qeCancel.Top=436+$offset
     $quickForm.ClientSize=New-Object Drawing.Size(610,(484+$offset))
-    $qeKey.Enabled=(!$selection);$qeOther.Enabled=($fn -and !$selection)
+    $qePlainOnly.Visible=$false;$qeKey.Enabled=(!$selection);$qeOther.Enabled=($fn -and !$selection)
     $qeKey.ProbeOnly=$fn;$qeOther.ProbeOnly=$fn
     $qeKey.SetCapture(0,0);$qeOther.SetCapture(0,0);$qeAction.SelectedIndex=-1;$qeStatus.Text=''
     if($selection){
@@ -3691,7 +3799,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.4 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.5 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3738,7 +3846,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.4 Beta'
+    'LAYR 4.1.5 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3828,7 +3936,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.4'){
+    if($latest -gt [version]'4.1.5'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
