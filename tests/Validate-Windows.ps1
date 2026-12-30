@@ -796,8 +796,14 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         }
         $material=$overlay.RenderPreview($true);$solid=$overlay.RenderPreview($false)
         try{
-          $x=[int]($material.Width*0.52);$y=[int]($material.Height*0.53)
-          if($material.GetPixel($x,$y).A -ge 90 -or $solid.GetPixel($x,$y).A -ne 255){throw 'Native Acrylic alpha surface opaque or fallback not opaque'}
+          # 300x44 layout has a centered progress bar. Sample the two exposed
+          # glass bands instead of the opaque progress ink, at four locations.
+          foreach($fx in @(0.45,0.60)){
+            foreach($fy in @(0.25,0.75)){
+              $x=[int]($material.Width*$fx);$y=[int]($material.Height*$fy)
+              if($material.GetPixel($x,$y).A -ge 90 -or $solid.GetPixel($x,$y).A -ne 255){throw "Native Acrylic alpha surface opaque or fallback not opaque at $x,$y"}
+            }
+          }
         }finally{$material.Dispose();$solid.Dispose()}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
@@ -836,6 +842,23 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
          [KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($true,$false,$false,$sampleBounds,$monitorBounds) -ne 'transparency-off' -or
          [KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($true,$true,$true,$sampleBounds,$monitorBounds) -ne 'high-contrast' -or
          [KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($true,$true,$false,[Drawing.Rectangle]::new(0,100,336,76),$monitorBounds) -ne 'invalid-area'){throw 'Optical capture reason regression'}
+      # Test local foreground independently of OS theme and hardware.
+      $split=[Drawing.Bitmap]::new(300,44,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      $clearGlass=$null
+      try{
+        $paint=[Drawing.Graphics]::FromImage($split)
+        try{$paint.Clear([Drawing.Color]::Black);$paint.FillRectangle([Drawing.Brushes]::White,150,0,150,44)}finally{$paint.Dispose()}
+        $left=[Drawing.RectangleF]::new(0.12,0.2,0.25,0.6)
+        $right=[Drawing.RectangleF]::new(0.63,0.2,0.25,0.6)
+        if([KeySwitch21.LiquidGlassMaterial]::ContrastInk($split,$left).ToArgb() -ne [Drawing.Color]::White.ToArgb() -or
+           [KeySwitch21.LiquidGlassMaterial]::ContrastInk($split,$right).ToArgb() -ne [Drawing.Color]::Black.ToArgb()){throw 'Optical ink must adapt separately over light and dark areas'}
+        $clearGlass=[KeySwitch21.LiquidGlassMaterial]::Render($split,[KeySwitch21.GlassOptions]::Default,$false)
+        if($clearGlass.GetPixel(80,22).R -gt 15 -or $clearGlass.GetPixel(220,22).R -lt 235){throw 'Clear liquid glass obscured source color'}
+        if([KeySwitch21.LiquidGlassMaterial]::ContrastInk($clearGlass,$left).ToArgb() -ne [Drawing.Color]::White.ToArgb() -or
+           [KeySwitch21.LiquidGlassMaterial]::ContrastInk($clearGlass,$right).ToArgb() -ne [Drawing.Color]::Black.ToArgb()){throw 'Rendered optical material contrast regression'}
+        if([KeySwitch21.GlassOptions]::Default.Blur -ne 0 -or [KeySwitch21.GlassOptions]::Default.BorderOpacity -ne 85){throw 'Clear preset default regression'}
+      }finally{if($clearGlass){$clearGlass.Dispose()};$split.Dispose()}
+      Write-Host 'Clear glass color retention, separate light/dark area contrast and preset passed.'
       $synthetic=[Drawing.Bitmap]::new(120,60,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
       $plain=$bent=$prism=$blurred=$null
       try{

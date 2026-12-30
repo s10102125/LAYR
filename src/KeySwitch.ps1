@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.11 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.12 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.11 Beta' 500 29 126 26
+$ver=Label '4.1.12 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1399,6 +1399,24 @@ namespace KeySwitch21 {
     public static bool CaptureAllowed(bool selected,bool transparent,bool highContrast,Rectangle region,Rectangle workArea){
       return CaptureBlockReason(selected,transparent,highContrast,region,workArea)=="";
     }
+    // Foreground contrast is calculated from the already-rendered local texture.
+    // No extra screen capture, and no full-body tint to hide the glass.
+    static double LinearChannel(byte v){
+      double c=v/255.0;return c<=0.04045?c/12.92:Math.Pow((c+0.055)/1.055,2.4);
+    }
+    public static Color ContrastInk(Bitmap texture,RectangleF normalizedArea){
+      if(texture==null||texture.Width<1||texture.Height<1)return Color.White;
+      double sum=0;
+      for(int y=0;y<3;y++)for(int x=0;x<5;x++){
+        int px=(int)Clamp((normalizedArea.X+normalizedArea.Width*(x+0.5)/5)*texture.Width,0,texture.Width-1);
+        int py=(int)Clamp((normalizedArea.Y+normalizedArea.Height*(y+0.5)/3)*texture.Height,0,texture.Height-1);
+        Color c=texture.GetPixel(px,py);
+        sum+=0.2126*LinearChannel(c.R)+0.7152*LinearChannel(c.G)+0.0722*LinearChannel(c.B);
+      }
+      // Black and white cross at relative luminance sqrt(1.05*0.05)-0.05.
+      // Select separately for each glyph, text block and progress region.
+      return sum/15.0>=0.179129?Color.Black:Color.White;
+    }
     static byte[] Pixels(Bitmap b){
       var rect=new Rectangle(0,0,b.Width,b.Height);
       var data=b.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
@@ -1855,6 +1873,15 @@ namespace KeySwitch21 {
       try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,texture);}return bitmap;}
       catch{bitmap.Dispose();throw;}
     }
+    Color OverlayInk(Bitmap texture,RectangleF rect){
+      if(highContrast||texture==null)return ForeColor;
+      return LiquidGlassMaterial.ContrastInk(texture,new RectangleF(rect.X/300F,rect.Y/44F,rect.Width/300F,rect.Height/44F));
+    }
+    Color OverlayOutline(Color ink,bool optical){
+      if(highContrast)return Color.Transparent;
+      if(optical)return ink.ToArgb()==Color.Black.ToArgb()?Color.FromArgb(220,255,255,255):Color.FromArgb(220,0,0,0);
+      return light?Color.FromArgb(170,255,255,255):Color.FromArgb(170,0,0,0);
+    }
     void RenderMaterial(Graphics g,bool acrylic,Bitmap texture=null){
       g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -1872,6 +1899,9 @@ namespace KeySwitch21 {
       Color outlineBottom=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*75/100:40,255,255,255);
       Color track=highContrast?SystemColors.Control:light?Color.FromArgb(70,70,82,98):Color.FromArgb(65,245,247,250);
       Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(45,55,72):Color.FromArgb(246,249,255);
+      var bar=new RectangleF(112,19.5F,112,5);
+      bool optical=texture!=null&&!highContrast;
+      if(optical){filled=OverlayInk(texture,bar);track=Color.FromArgb(90,filled);}
       using(var capsule=Round(body,21F))
       using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F))
       using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,outlineTop,outlineBottom,90F))
@@ -1886,13 +1916,13 @@ namespace KeySwitch21 {
         }else g.FillPath(material,capsule);
         if(texture==null||options.BorderWidth>0&&options.BorderOpacity>0)g.DrawPath(edge,capsule);
       }
-      // Simple sun glyph, no inner plastic-looking ring or duplicated highlight.
-      // Foreground gets a contrasting shadow instead of a tinted body, so
-      // the glass stays clear while text remains legible on any backdrop.
-      Color shadowColor=highContrast?Color.Transparent:light?Color.FromArgb(170,255,255,255):Color.FromArgb(170,0,0,0);
+      // Sun and text choose contrast against their own sampled area. A thin
+      // opposite-color outline protects small details over textured backgrounds.
+      Color glyphInk=OverlayInk(texture,new RectangleF(13,9,28,26));
+      Color glyphOutline=OverlayOutline(glyphInk,optical);
       for(int pass=0;pass<2;pass++){
-        float off=pass==0?1F:0F;
-        using(var pen=new Pen(pass==0?shadowColor:ForeColor,1.6F)){
+        float off=pass==0&&!optical?1F:0F;
+        using(var pen=new Pen(pass==0?glyphOutline:glyphInk,pass==0&&optical?3F:1.6F)){
           pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
           g.DrawEllipse(pen,20+off,15+off,14,14);
           for(int i=0;i<8;i++){
@@ -1902,12 +1932,20 @@ namespace KeySwitch21 {
         }
       }
       using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
-      using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center})
-      using(var ink=new SolidBrush(ForeColor))
-      using(var shadow=new SolidBrush(shadowColor)){
+      using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center}){
         System.Action<string,Font,RectangleF,StringFormat> drawText=delegate(string text,Font font,RectangleF rect,StringFormat format){
-          g.DrawString(text,font,shadow,new RectangleF(rect.X+1,rect.Y+1,rect.Width,rect.Height),format);
-          g.DrawString(text,font,ink,rect,format);
+          Color color=OverlayInk(texture,rect);
+          using(var ink=new SolidBrush(color))
+          using(var shadow=new SolidBrush(OverlayOutline(color,optical))){
+            if(optical){
+              // Draw a restrained halo in all four directions (not just below).
+              g.DrawString(text,font,shadow,new RectangleF(rect.X-.65F,rect.Y,rect.Width,rect.Height),format);
+              g.DrawString(text,font,shadow,new RectangleF(rect.X+.65F,rect.Y,rect.Width,rect.Height),format);
+              g.DrawString(text,font,shadow,new RectangleF(rect.X,rect.Y-.65F,rect.Width,rect.Height),format);
+              g.DrawString(text,font,shadow,new RectangleF(rect.X,rect.Y+.65F,rect.Width,rect.Height),format);
+            }else if(!highContrast)g.DrawString(text,font,shadow,new RectangleF(rect.X+1,rect.Y+1,rect.Width,rect.Height),format);
+            g.DrawString(text,font,ink,rect,format);
+          }
         };
         if(percent<0){
           if(pendingReadback){
@@ -1917,7 +1955,6 @@ namespace KeySwitch21 {
         }else{
           drawText(preview?"亮度預覽":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
           drawText(percent+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
-          var bar=new RectangleF(112,19.5F,112,5);
           using(var shape=Round(bar,2.5F))
           using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
           float width=bar.Width*Math.Max(0,Math.Min(100,shownLevel))/100F;
@@ -4633,7 +4670,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.11 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.12 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4680,7 +4717,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.11 Beta'
+    'LAYR 4.1.12 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -4821,7 +4858,7 @@ function Open-GlassSettings{
     $slider.Add_ValueChanged({param($sender,$e);$sender.Tag.Label.Text=(([double]$sender.Value/$sender.Tag.Divisor).ToString('0.##')+$sender.Tag.Suffix)})
     $slider.Enabled=($mode.SelectedIndex -eq 1);$y+=40
   }
-  $reset=Studio-Button $dialog (L '恢復預設' 'Reset') 20 438 110 34
+  $reset=Studio-Button $dialog (L '清透預設' 'Clear preset') 20 438 110 34
   $reset.Tag=$sliders;$reset.Add_Click({param($sender,$e);$d=[KeySwitch21.GlassOptions]::Default;foreach($key in $sender.Tag.Keys){$sender.Tag[$key].Value=[int]$d.$key}})
   $previewButton=Studio-Button $dialog (L '實際背景預覽' 'Live preview') 140 438 148 34
   $previewButton.Tag=@{Mode=$mode;Sliders=$sliders}
@@ -4862,7 +4899,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.11'){
+    if($latest -gt [version]'4.1.12'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
