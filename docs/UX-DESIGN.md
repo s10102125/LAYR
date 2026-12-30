@@ -26,3 +26,8 @@ Windows CI checks real control bounds, target heights, contrast, recovery state,
 ## 4.1.17 brightness redesign
 
 The guide distinguishes an actual refracted backdrop from frosted blur. The glass is thin, with a clear centre, one directional upper rim highlight and restrained dispersion. The redesigned 360 × 74 DIP control places labels above a 304 DIP interactive track. The default clear layer uses real per-pixel compositor opacity (no captured desktop), while the explicit optical option applies a local one-shot lens; its image is not a live backdrop. An opaque fallback protects system accessibility preferences. Track thickness is independent of material (4–18 DIP), and adjusting it during preview redraws existing artwork without capturing again. After clicking the actual slider, the panel persists until its close control or safety dismissal; hovering also pauses the ordinary eight-second timeout.
+
+
+## 4.1.18 adjustable glass height
+
+Panel height (48–100 DIP) is independent from track thickness. The narrow layout reflows into a single row; text and icon geometry are not vertically squashed. The standard and tall layouts use two rows. A small, lightly shaded glass disc houses a custom sun glyph, while an inset, translucent rail and a flattened rounded lens thumb replace the dark solid progress block and detached circular thumb. Actual desktop samples are discarded on geometric change: no private pixels are stretched or automatically recaptured. Synthetic artwork may be regenerated. Preview remains open while settings are open.

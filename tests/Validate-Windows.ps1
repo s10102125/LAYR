@@ -271,6 +271,26 @@ foreach($width in @(360,450,540,720)){
      [KeySwitch21.BrightnessOverlay]::SliderTargetAt([int]($width/2),$width) -ne 50 -or
      [KeySwitch21.BrightnessOverlay]::SliderTargetAt(-25,$width) -ne 5 -or [KeySwitch21.BrightnessOverlay]::SliderTargetAt($width+25,$width) -ne 100){throw 'DPI slider/close hit test or clamping regression'}
 }
+# Verify layout reflow, click mapping and non-overlapping close at every panel size.
+foreach($dpi in @(96,120,144,192)){
+  foreach($height in @(48,63,64,74,100)){
+    $size=[KeySwitch21.GlassPixelGeometry]::CapsulePixels($dpi,$height)
+    $scale=$size.Width/360.0
+    if($size.Height -ne [int][Math]::Round($height*$dpi/96.0)){throw 'Panel height not DPI-scaled'}
+    $actualHeight=$size.Height/$scale
+    $compact=$actualHeight -lt 63.5
+    $trackX=if($compact){179.5}else{180}
+    $trackY=if($compact){$actualHeight/2}else{52+($actualHeight-74)*0.66}
+    $header=if($compact){$actualHeight/2}else{21+[Math]::Max(0,$actualHeight-74)*0.12}
+    $trackPoint=[Drawing.Point]::new([int]($trackX*$scale),[int]($trackY*$scale))
+    $closePoint=[Drawing.Point]::new([int](336*$scale),[int]($header*$scale))
+    if(![KeySwitch21.BrightnessOverlay]::SliderHitTest($trackPoint,$size) -or
+       [KeySwitch21.BrightnessOverlay]::CloseHitTest($trackPoint,$size) -or
+       ![KeySwitch21.BrightnessOverlay]::CloseHitTest($closePoint,$size) -or
+       [KeySwitch21.BrightnessOverlay]::SliderHitTest($closePoint,$size) -or
+       [Math]::Abs([KeySwitch21.BrightnessOverlay]::SliderTargetAt($trackPoint.X,$size)-50) -gt 1){throw 'Compact/expanded layout hit test or percent mapping regression'}
+  }
+}
 if(![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($true,$false,$false,$false,90000) -or
    ![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($false,$true,$false,$false,90000) -or
    ![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($false,$false,$true,$false,90000) -or
@@ -934,6 +954,16 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
           $x=[int]($thinTrack.Width*100/360);$y=[int]($thinTrack.Height*45/74)
           if($thinTrack.GetPixel($x,$y).ToArgb() -eq $thickTrack.GetPixel($x,$y).ToArgb()){throw 'Changing track thickness did not affect rendered slider'}
         }finally{$thinTrack.Dispose();$thickTrack.Dispose()}
+        $overlay.PreviewTrackHeight(10)
+        foreach($height in @(48,74,100)){
+          $overlay.PreviewPanelHeight($height)
+          $sized=$overlay.RenderClearPreview()
+          try{
+            if(!$overlay.Visible -or $overlay.SliderAvailable -or [Math]::Abs($sized.Height-$sized.Width*$height/360.0) -gt 1 -or $sized.GetPixel(0,0).A -ne 0){throw "Live preview resize failed at $height"}
+            if($env:LAYR_UI_PREVIEW_DIR){$sized.Save((Join-Path $env:LAYR_UI_PREVIEW_DIR "brightness-height-$height.png"),[Drawing.Imaging.ImageFormat]::Png)}
+          }finally{$sized.Dispose()}
+        }
+        $overlay.PreviewPanelHeight(74)
         if($overlay.SliderAvailable){throw 'Preview incorrectly enabled hardware slider'}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
@@ -972,6 +1002,9 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $thick=[KeySwitch21.GlassOptions]::new($false,24,2,0,10,9,78,260,99)
       $thin=$thick.WithTrackHeight(-10)
       if($thick.TrackHeight -ne 18 -or $thin.TrackHeight -ne 4 -or $thin.Same($thick) -or !(Get-GlassOptions (Glass-SettingsRecord $thick)).Same($thick) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic'})).TrackHeight -ne 10){throw 'Track thickness bounds, legacy migration or settings roundtrip failed'}
+      $tall=$thick.WithPanelHeight(200)
+      $short=$tall.WithPanelHeight(0)
+      if($tall.PanelHeight -ne 100 -or $short.PanelHeight -ne 48 -or $short.TrackHeight -ne 18 -or $short.Same($tall) -or !(Get-GlassOptions (Glass-SettingsRecord $tall)).Same($tall) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic';TrackHeight=12})).PanelHeight -ne 74){throw 'Panel height bounds or legacy roundtrip regression'}
       $record=Glass-SettingsRecord $o
       if(!(Get-GlassOptions $record).Same($o) -or (Get-GlassOptions $null).Optical -or (Get-GlassOptions ([pscustomobject]@{Mode='invalid'})).Optical){throw 'Optical mode preferences regression'}
       $sampleBounds=[Drawing.Rectangle]::new(-1500,100,336,76)
@@ -1061,6 +1094,10 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         if($layerOverlay.Visible -or $layerOverlay.PixelGlassActive -or $layerOverlay.OpticalTextureActive){throw 'Optical layered window or texture survived dismissal'}
         $layerOverlay.DemoOptics($area)
         if(!$layerOverlay.Visible -or $layerOverlay.CurrentPercent -ne 65 -or $layerOverlay.MaterialReason -ne 'synthetic-demo'){throw 'Generated optical demonstration did not render'}
+        $layerOverlay.PreviewPanelHeight(48)
+        if(!$layerOverlay.Visible -or !$layerOverlay.OpticalTextureActive -or $layerOverlay.MaterialReason -ne 'synthetic-demo' -or [Math]::Abs($layerOverlay.Height-$layerOverlay.Width*48/360.0) -gt 1){throw 'Compact synthetic lens preview resizing failed'}
+        $layerOverlay.PreviewPanelHeight(100)
+        if(!$layerOverlay.Visible -or $layerOverlay.MaterialReason -ne 'synthetic-demo' -or [Math]::Abs($layerOverlay.Height-$layerOverlay.Width*100/360.0) -gt 1){throw 'Expanded synthetic lens preview resizing failed'}
         $layerOverlay.Dismiss()
       }finally{if($alphaArt){$alphaArt.Dispose()};$syntheticTexture.Dispose();$layerOverlay.Dispose()}
       Write-Host 'Single-rim glass surface, transparent alpha corners, fractional edge pixels, real material diagnostics and teardown passed.'
