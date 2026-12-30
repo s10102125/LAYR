@@ -14,11 +14,11 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.1.13 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.1.14 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
-## 快速開始（4.1.13）
+## 快速開始（4.1.14）
 
 1. 開啟 LAYR，接上外接鍵盤，程式會自動辨識。
 2. 如果辨識到唯一支援的 HP 內建鍵盤與外接鍵盤，直接按「開始自動切換」，確認一次安全提示。若尚未安裝選用驅動，畫面先提供安裝入口；需要重新開機。
@@ -174,8 +174,8 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.1.13（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.1.13-beta/LAYR-Setup-v4.1.13-x64.exe) — 單一安裝程式。
-- [v4.1.13 ZIP 備用安裝包](downloads/LAYR-v4.1.13-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.1.14（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.1.14-beta/LAYR-Setup-v4.1.14-x64.exe) — 單一安裝程式。
+- [v4.1.14 ZIP 備用安裝包](downloads/LAYR-v4.1.14-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -286,6 +286,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.1.14 | 亮度膠囊可點擊與拖曳，滑鼠停留不消失（Beta） |
 | 4.1.13 | 修正實體像素取樣、Dock 安全間距與獨立即時快捷鍵狀態（Beta） |
 | 4.1.12 | 清透 300×44 液態玻璃、局部對比與新版渲染測試（Beta） |
 | 4.1.11 | 光學背景取樣 DPI 對齊、實際材質診斷與合成示範（Beta） |
@@ -380,3 +381,8 @@ Keyboard Studio → 設定與診斷 → 亮度樣式，選擇「液態玻璃（�
 ### 4.1.13 實體像素與狀態修正
 
 光學取樣以 PMv2／PMv1 DPI awareness 取得浮窗 HWND 實體像素邊界及相同座標系統的工作區，背景取樣執行緒亦明確切換到實體像素座標；不得把 DPI 虛擬座標交給 CopyFromScreen。顯示前後與顯示期間定期核對幾何，不吻合即回退，並增加底部間距。主畫面獨立顯示即時快捷鍵狀態，不將快捷鍵等待訊息留作屏蔽成功說明。不變更原本裝置安全判定。HP 125% 及真實桌面、混合 DPI 待驗。
+
+
+### 4.1.14 滑鼠亮度滑桿
+
+使用已設定的亮度快捷鍵叫出膠囊，再點擊或左右拖曳滑桿；滑鼠停留於膠囊會延後淡出。拖曳時顯示目標值，放開才對同一個已確認的螢幕端點送出一次設定，依實際讀回更新，不搶走目前應用程式焦點。未確認讀值、設定預覽或無法確認端點時不可調整。亮度不低於安全下限，WMI 依面板支援級距，DDC/CI 不切換其他螢幕。HP 實際滑鼠拖曳與面板讀回仍待驗。

@@ -222,6 +222,22 @@ foreach($case in @(@(50,-10,25),@(50,10,75),@(25,-10,25),@(100,10,100),@(0,10,25
 }
 if([KeySwitch21.HotkeyWindow]::ChooseWmiLevel(6,-10,$null) -ne 5 -or [KeySwitch21.HotkeyWindow]::ChooseWmiLevel(2,-10,$null) -ne 2 -or
    [KeySwitch21.HotkeyWindow]::ChooseWmiLevel(50,10,[byte[]]@(0,50,60,150,100)) -ne 60){throw 'WMI brightness safety floor or level range regression'}
+foreach($case in @(@(50,68,75),@(50,62,50),@(50,0,25),@(50,100,100),@(75,62,50))){
+  if([KeySwitch21.HotkeyWindow]::ChooseWmiTarget($case[0],$case[1],$levels) -ne $case[2]){throw 'Absolute WMI target regression'}
+}
+if([KeySwitch21.HotkeyWindow]::ChooseWmiTarget(50,0,$null) -ne 5 -or [KeySwitch21.HotkeyWindow]::ChooseWmiTarget(50,60,[byte[]]@(0,150)) -ne 50){throw 'Absolute WMI safety minimum regression'}
+foreach($case in @(@(0,100,0,5),@(0,100,100,100),@(10,60,50,35),@(0,1,0,1),@(0,7,55,4))){
+  if([KeySwitch21.HotkeyWindow]::BrightnessTarget($case[0],$case[1],$case[2]) -ne $case[3]){throw 'Absolute DDC target regression'}
+}
+foreach($width in @(300,375,450,600)){
+  $size=[Drawing.Size]::new($width,[int]($width*44/300))
+  if(![KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width*168/300),[int]($size.Height/2)),$size) -or
+     [KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width*50/300),[int]($size.Height/2)),$size) -or
+     [KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width*260/300),[int]($size.Height/2)),$size) -or
+     [KeySwitch21.BrightnessOverlay]::SliderTargetAt([int]($width*168/300),$width) -ne 50 -or
+     [KeySwitch21.BrightnessOverlay]::SliderTargetAt(-25,$width) -ne 5 -or [KeySwitch21.BrightnessOverlay]::SliderTargetAt($width+25,$width) -ne 100){throw 'DPI slider hit test or clamping regression'}
+}
+Write-Host 'Absolute WMI/DDC target, safe floor and DPI-aware slider hit tests passed (no hardware write).'
 foreach($bits in 0..3){
   $accepted=($bits -band 1) -ne 0;$confirmed=($bits -band 2) -ne 0
   $expected=if($confirmed){1}elseif($accepted){6}else{2}
@@ -827,12 +843,38 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
             }
           }
         }finally{$material.Dispose();$solid.Dispose()}
+        # Invoke actual overlay pointer event handlers with a fake asynchronous
+        # brightness endpoint. No physical mouse movement or brightness write.
+        $script:sliderWrites=0;$script:sliderValue=-1
+        $callback=[Func[int,bool]]{param($value) $script:sliderWrites++;$script:sliderValue=$value;return $true}
+        $overlay.SetAdjustmentHandler($callback)
+        if(!$overlay.SliderAvailable){throw 'Confirmed overlay slider not enabled'}
+        $flags=[Reflection.BindingFlags]'Instance,NonPublic'
+        $t=$overlay.GetType()
+        $down=$t.GetMethod('OnMouseDown',$flags);$move=$t.GetMethod('OnMouseMove',$flags);$up=$t.GetMethod('OnMouseUp',$flags)
+        $y=[int]($overlay.ClientSize.Height/2);$x1=[int]($overlay.ClientSize.Width*168/300);$x2=[int]($overlay.ClientSize.Width*224/300)
+        $left=[Windows.Forms.MouseButtons]::Left
+        $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x1,$y,0)))
+        $move.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,0,$x2,$y,0)))
+        if(!$overlay.SliderDragging -or $script:sliderWrites -ne 0){throw 'Drag did not preview or wrote before mouse-up'}
+        $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
+        $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
+        if($script:sliderWrites -ne 1 -or $script:sliderValue -ne 100 -or !$overlay.SliderPending -or $overlay.CurrentPercent -ne 57){throw 'Slider must submit once and not fabricate confirmed readback'}
+        $overlay.Present(100,$false,$area)
+        if($overlay.SliderPending -or $overlay.CurrentPercent -ne 100){throw 'Slider result did not reset pending state'}
+        $overlay.SetAdjustmentHandler($callback)
+        $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x1,$y,0)))
+        $overlay.Dismiss()
+        $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
+        if($script:sliderWrites -ne 1 -or $overlay.SliderDragging -or $overlay.SliderAvailable){throw 'Dismissed drag issued a write'}
+        $overlay.Preview($area);$overlay.SetAdjustmentHandler($callback)
+        if($overlay.SliderAvailable){throw 'Preview incorrectly enabled hardware slider'}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
         $overlay.PresentUnconfirmed($area)
-        if(!$overlay.Visible -or !$overlay.PendingReadback -or $overlay.CurrentPercent -ne -1){throw 'Pending brightness reported false success or percentage'}
+        if(!$overlay.Visible -or !$overlay.PendingReadback -or $overlay.CurrentPercent -ne -1 -or $overlay.SliderAvailable){throw 'Pending brightness reported false success or percentage'}
         $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
-        Write-Host 'Glass brightness capsule, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
+        Write-Host 'Glass brightness capsule, slider one-shot drag/cancel, readback gating, preview isolation, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
       }finally{$overlay.Dispose()}
       $nativeGlass=New-Object KeySwitch21.BrightnessOverlay
       try{

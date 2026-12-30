@@ -438,7 +438,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.13 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.14 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -492,7 +492,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.13 Beta' 500 29 126 26
+$ver=Label '4.1.14 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1585,7 +1585,74 @@ namespace KeySwitch21 {
   // Windows desktop acrylic when available, with translucent glass fallback.
   // Optional optical mode uses a bounded local snapshot, never a recording.
   public sealed class BrightnessOverlay : Form {
-    const int HoldMs=1800,EnterMs=150,ExitMs=180,SlideMs=180;
+    const int HoldMs=3200,EnterMs=150,ExitMs=180,SlideMs=180;
+    Func<int,bool> sliderRequest;
+    bool sliderDragging,sliderHover,sliderPending;
+    int sliderTarget;
+    long sliderSentAt;
+    public bool SliderAvailable {get{return sliderRequest!=null&&!preview&&!syntheticPreview&&percent>=0&&!sliderPending;}}
+    public bool SliderDragging {get{return sliderDragging;}}
+    public bool SliderPending {get{return sliderPending;}}
+    public static bool SliderHitTest(Point point,Size size){
+      if(size.Width<=0||size.Height<=0)return false;
+      float x=point.X*300F/size.Width,y=point.Y*44F/size.Height;
+      return x>=103&&x<=230&&y>=5&&y<=39;
+    }
+    public static int SliderTargetAt(int x,int width){
+      if(width<=0)return 5;
+      return Math.Max(5,Math.Min(100,(int)Math.Round((x*300.0/width-112)*100/112,MidpointRounding.AwayFromZero)));
+    }
+    void RefreshSlider(){
+      if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();UpdateMaterialStatus();}
+      Invalidate();
+    }
+    void ResetSlider(){
+      sliderDragging=false;sliderHover=false;sliderPending=false;
+      if(Capture)Capture=false;
+    }
+    public void SetAdjustmentHandler(Func<int,bool> handler){
+      ResetSlider();
+      sliderRequest=handler;
+      UpdateSliderStyle();
+      if(Visible)RefreshSlider();
+    }
+    void UpdateSliderStyle(){
+      if(!IsHandleCreated)return;
+      try{
+        int style=GetGlassStyle(Handle,EXSTYLE);
+        int next=SliderAvailable?style&~0x20:style|0x20;
+        if(next!=style)SetGlassStyle(Handle,EXSTYLE,next);
+      }catch{}
+    }
+    protected override void OnMouseDown(MouseEventArgs e){
+      base.OnMouseDown(e);
+      if(e.Button!=MouseButtons.Left||!SliderAvailable||!SliderHitTest(e.Location,ClientSize))return;
+      sliderDragging=true;sliderTarget=SliderTargetAt(e.X,ClientSize.Width);
+      Capture=true;presentedAt=motion.ElapsedMilliseconds;RefreshSlider();
+    }
+    protected override void OnMouseMove(MouseEventArgs e){
+      base.OnMouseMove(e);
+      if(!sliderDragging)return;
+      sliderTarget=SliderTargetAt(e.X,ClientSize.Width);RefreshSlider();
+    }
+    protected override void OnMouseUp(MouseEventArgs e){
+      base.OnMouseUp(e);
+      if(!sliderDragging||e.Button!=MouseButtons.Left)return;
+      sliderTarget=SliderTargetAt(e.X,ClientSize.Width);
+      sliderDragging=false;Capture=false;
+      presentedAt=motion.ElapsedMilliseconds;
+      // One explicit write per completed gesture; the label remains a target
+      // until the same physical endpoint returns a fresh reading.
+      var request=sliderRequest;
+      bool accepted=false;
+      try{if(SliderAvailable&&request!=null)accepted=request(sliderTarget);}catch{}
+      if(accepted){sliderPending=true;sliderSentAt=motion.ElapsedMilliseconds;UpdateSliderStyle();}
+      RefreshSlider();
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e){
+      base.OnMouseCaptureChanged(e);
+      if(sliderDragging&&!Capture){sliderDragging=false;presentedAt=motion.ElapsedMilliseconds;RefreshSlider();}
+    }
     readonly System.Windows.Forms.Timer timer;
     readonly Font labelFont,valueFont;
     readonly Stopwatch motion=Stopwatch.StartNew();
@@ -1774,7 +1841,7 @@ namespace KeySwitch21 {
       MaterialMode=MaterialReason="not-previewed";
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
-      ClientSize=new Size(300,44);BackColor=Color.FromArgb(31,33,38);
+      ClientSize=new Size(300,44);BackColor=Color.FromArgb(31,33,38);Cursor=Cursors.Hand;
       DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);
       labelFont=new Font("Microsoft JhengHei UI",13F,FontStyle.Regular,GraphicsUnit.Pixel);
       valueFont=new Font("Segoe UI",17F,FontStyle.Bold,GraphicsUnit.Pixel);
@@ -1782,9 +1849,14 @@ namespace KeySwitch21 {
       SetGlassRegion();
     }
     protected override bool ShowWithoutActivation{get{return true;}}
-    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80|0x20;return p;}}
+    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;if(!SliderAvailable)p.ExStyle|=0x20;return p;}}
     protected override void WndProc(ref Message m){
-      if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}
+      if(m.Msg==0x84){
+        long packed=m.LParam.ToInt64();
+        Point point=PointToClient(new Point(unchecked((short)(packed&0xffff)),unchecked((short)((packed>>16)&0xffff))));
+        m.Result=new IntPtr(SliderAvailable&&(sliderDragging||SliderHitTest(point,ClientSize))?1:-1);return;
+      }
+      if(m.Msg==0x21){m.Result=new IntPtr(3);return;} // MA_NOACTIVATE: allow pointer input without stealing focus.
       base.WndProc(ref m);
       if((m.Msg==0x031E||m.Msg==0x001A||m.Msg==0x031A)&&Visible&&!IsDisposed&&timer!=null){
         // A generic setting notification during Show must not discard the
@@ -1898,6 +1970,14 @@ namespace KeySwitch21 {
         if(now-captureStarted>=CaptureDeadlineMs){CancelOpticalTask();opticalReason="capture-timeout";ShowPrepared();}
         return;
       }
+      // If Windows cannot keep capture outside a non-activating window,
+      // a missed mouse-up must cancel rather than pin the capsule or write.
+      if(sliderDragging&&(Control.MouseButtons&MouseButtons.Left)==0){
+        sliderDragging=false;Capture=false;presentedAt=now;RefreshSlider();
+      }
+      bool hover=SliderAvailable&&SliderHitTest(PointToClient(System.Windows.Forms.Cursor.Position),ClientSize);
+      bool hoverChanged=hover!=sliderHover;sliderHover=hover;
+      if(sliderDragging||sliderHover||(SliderAvailable&&ClientRectangle.Contains(PointToClient(System.Windows.Forms.Cursor.Position)))||(sliderPending&&now-sliderSentAt<12000))presentedAt=now;
       long age=now-presentedAt;
       if(age>=HoldMs+ExitMs){Dismiss();return;}
       if(opticalTexture!=null&&!syntheticPreview&&now-lastGeometryCheck>=150){
@@ -1909,7 +1989,7 @@ namespace KeySwitch21 {
       if(pixelGlass){
         byte alpha=255;
         if(animate&&age>=HoldMs)alpha=(byte)Math.Max(1,255-(age-HoldMs)*255/ExitMs);
-        if(alpha!=lastPixelAlpha||Math.Abs(previousLevel-shownLevel)>0.01F){
+        if(alpha!=lastPixelAlpha||hoverChanged||Math.Abs(previousLevel-shownLevel)>0.01F){
           if(!PaintPixelGlass(alpha)){DisablePixelGlass();UpdateMaterialStatus();Invalidate();}
         }
         return;
@@ -1921,7 +2001,7 @@ namespace KeySwitch21 {
         if(age>=HoldMs)alpha=Math.Max(0.05,target*(1-(age-HoldMs)/(double)ExitMs));
         if(Math.Abs(Opacity-alpha)>0.01)Opacity=alpha;
       }else if(Math.Abs(Opacity-target)>0.01)Opacity=target;
-      if(Math.Abs(previousLevel-shownLevel)>0.01F)Invalidate();
+      if(hoverChanged||Math.Abs(previousLevel-shownLevel)>0.01F)Invalidate();
     }
     protected override void OnPaintBackground(PaintEventArgs e){
       if(!nativeBackdrop&&!pixelGlass)base.OnPaintBackground(e);
@@ -2033,15 +2113,22 @@ namespace KeySwitch21 {
             drawText("等待螢幕回報，尚未確認",labelFont,new RectangleF(50,22,238,20),titleFormat);
           }else drawText(limited?"已達亮度界限":"亮度已調整",labelFont,new RectangleF(50,7,238,30),titleFormat);
         }else{
-          drawText(preview?"亮度預覽":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
-          drawText(percent+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
+          bool showingTarget=sliderDragging||sliderPending;
+          drawText(preview?"亮度預覽":showingTarget?"目標":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
+          drawText((showingTarget?sliderTarget:percent)+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
           using(var shape=Round(bar,2.5F))
           using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
-          float width=bar.Width*Math.Max(0,Math.Min(100,shownLevel))/100F;
+          float width=bar.Width*Math.Max(0,Math.Min(100,showingTarget?sliderTarget:shownLevel))/100F;
           if(width>0){
             var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
             using(var shape=Round(progress,2.5F))
             using(var brush=new SolidBrush(filled))g.FillPath(brush,shape);
+          }
+          if(sliderHover||showingTarget){
+            float x=bar.Left+width,y=bar.Top+bar.Height/2;
+            using(var halo=new SolidBrush(Color.FromArgb(68,filled)))g.FillEllipse(halo,x-8,y-8,16,16);
+            using(var knob=new SolidBrush(filled))g.FillEllipse(knob,x-5,y-5,10,10);
+            using(var edgePen=new Pen(OverlayOutline(filled,optical),0.7F))g.DrawEllipse(edgePen,x-5,y-5,10,10);
           }
         }
       }
@@ -2078,6 +2165,7 @@ namespace KeySwitch21 {
     public void Preview(Rectangle area){PresentCore(65,false,area,true,false);}
     void PresentCore(int readback,bool atLimit,Rectangle area,bool isPreview,bool isPending){
       if(syntheticPreview)Dismiss();
+      SetAdjustmentHandler(null);
       bool wasVisible=Visible;
       ReadTheme();preview=isPreview;syntheticPreview=false;pendingReadback=isPending;
       int previous=percent;percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;
@@ -2108,7 +2196,7 @@ namespace KeySwitch21 {
       if(allowed)opticalReason="already-visible";
       ShowPrepared();
     }
-    public void Dismiss(){if(timer!=null)timer.Stop();if(MaterialMode=="sampling"){MaterialMode="not-previewed";MaterialReason="cancelled";}Hide();DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
+    public void Dismiss(){SetAdjustmentHandler(null);if(timer!=null)timer.Stop();if(MaterialMode=="sampling"){MaterialMode="not-previewed";MaterialReason="cancelled";}Hide();DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
     protected override void Dispose(bool disposing){
       if(disposing){DisablePixelGlass();ResetOptics();timer.Dispose();ReleaseGlassSurface();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
       base.Dispose(disposing);
@@ -2520,7 +2608,7 @@ namespace KeySwitch21 {
     }
     public void Stop() {
       System.Threading.Interlocked.Increment(ref brightnessGeneration);
-      HideBrightnessOverlay();
+      brightnessEndpoint=null;HideBrightnessOverlay();
       CancelSnippingTool();StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
@@ -2539,6 +2627,9 @@ namespace KeySwitch21 {
     long lastBrightnessWarningAt;
     readonly Stopwatch brightnessNoticeClock=Stopwatch.StartNew();
     Rectangle brightnessArea;
+    sealed class BrightnessEndpoint {internal string WmiId,Display,Description;internal IntPtr Monitor;}
+    BrightnessEndpoint brightnessEndpoint;
+    volatile BrightnessEndpoint completionEndpoint;
     static BrightnessOverlay brightnessOverlay;
     [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wparam,IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] struct BrightnessPoint {public int X,Y;}
@@ -2547,6 +2638,16 @@ namespace KeySwitch21 {
       [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Description;
     }
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(BrightnessPoint point,uint flags);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct BrightnessMonitorInfo {
+      public uint Size;
+      public int Left,Top,Right,Bottom,WorkLeft,WorkTop,WorkRight,WorkBottom;
+      public uint Flags;
+      [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Device;
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="GetMonitorInfoW")] static extern bool GetBrightnessMonitorInfo(IntPtr monitor,ref BrightnessMonitorInfo info);
+    static string BrightnessDisplayName(IntPtr monitor){
+      try{var info=new BrightnessMonitorInfo();info.Size=(uint)Marshal.SizeOf(typeof(BrightnessMonitorInfo));return GetBrightnessMonitorInfo(monitor,ref info)?info.Device:null;}catch{return null;}
+    }
     [DllImport("dxva2.dll",SetLastError=true)] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr monitor,out uint count);
     [DllImport("dxva2.dll",SetLastError=true)] static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr monitor,uint count,[Out] PhysicalMonitor[] physical);
     [DllImport("dxva2.dll",SetLastError=true)] static extern bool DestroyPhysicalMonitor(IntPtr physical);
@@ -2562,6 +2663,24 @@ namespace KeySwitch21 {
       // A down gesture must never increase a display that is already below the safe floor.
       if(delta<0&&current<=floor)return current;
       return (uint)Math.Max(delta<0?floor:min,Math.Min((long)max,(long)current+(delta>0?step:-step)));
+    }
+    public static uint BrightnessTarget(uint min,uint max,int target){
+      if(min>=max)return min;
+      long range=(long)max-min;
+      long floor=min==0?Math.Min((long)max,Math.Max(1,(range+19)/20)):min;
+      long value=min+(range*Math.Max(5,Math.Min(100,target))+50)/100;
+      return (uint)Math.Max(floor,Math.Min((long)max,value));
+    }
+    public static int ChooseWmiTarget(int current,int target,byte[] advertised){
+      target=Math.Max(5,Math.Min(100,target));
+      if(advertised==null||advertised.Length==0)return target;
+      int best=current,distance=Int32.MaxValue;
+      foreach(byte level in advertised){
+        if(level<5||level>100)continue;
+        int d=Math.Abs(level-target);
+        if(d<distance||(d==distance&&Math.Abs(level-current)<Math.Abs(best-current))){best=level;distance=d;}
+      }
+      return best;
     }
     public static bool BrightnessFallbackAllowed(int wmiResult,int logicalScreens,bool explicitExternal){
       return wmiResult==BrightUnavailable&&(explicitExternal||logicalScreens==1);
@@ -2616,8 +2735,8 @@ namespace KeySwitch21 {
       }
       return -1;
     }
-    static int TryWmiBrightness(int delta,Func<bool> activeRequest,out int percent){
-      percent=-1;bool attempted=false,accepted=false;
+    static int TryWmiBrightness(int amount,BrightnessEndpoint expected,Func<bool> activeRequest,out int percent,out BrightnessEndpoint selected){
+      percent=-1;selected=null;bool attempted=false,accepted=false;
       try{
         var scope=new ManagementScope(@"root\WMI");
         var panels=new List<WmiPanel>();
@@ -2631,8 +2750,10 @@ namespace KeySwitch21 {
         }
         if(panels.Count==0)return BrightUnavailable;
         if(panels.Count!=1)return BrightAmbiguous; // do not change two built-in panels arbitrarily
-        WmiPanel panel=panels[0];int value=ChooseWmiLevel(panel.Current,delta,panel.Levels);
-        if(value==panel.Current){percent=panel.Current;return BrightLimit;}
+        WmiPanel panel=panels[0];
+        if(expected!=null&&!String.Equals(expected.WmiId,panel.Id,StringComparison.OrdinalIgnoreCase))return BrightUnavailable;
+        int value=expected==null?ChooseWmiLevel(panel.Current,amount,panel.Levels):ChooseWmiTarget(panel.Current,amount,panel.Levels);
+        int delta=value-panel.Current;
         // Ensure exactly one matching endpoint before the single write.
         ManagementObject target=null;int matches=0;
         try{
@@ -2645,6 +2766,8 @@ namespace KeySwitch21 {
           }
           if(matches!=1)return matches==0?BrightUnavailable:BrightAmbiguous;
           if(!activeRequest())return BrightCancelled;
+          selected=new BrightnessEndpoint{WmiId=panel.Id};
+          if(value==panel.Current){percent=panel.Current;return BrightLimit;}
           using(var args=target.GetMethodParameters("WmiSetBrightness")){
             args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
             attempted=true;
@@ -2664,14 +2787,14 @@ namespace KeySwitch21 {
           if(!activeRequest())return BrightCancelled;
           try{
             int after=ReadWmiPanel(scope,panel.Id);
-            if(after>=0&&BrightnessDirectionChanged(panel.Current,after,delta)){percent=after;return BrightApplied;}
+            if(after>=0&&(expected==null?BrightnessDirectionChanged(panel.Current,after,delta):after==value)){percent=after;return BrightApplied;}
           }catch{}
         }
         return BrightnessWriteOutcome(accepted,false);
       }catch{return attempted?BrightnessWriteOutcome(accepted,false):BrightUnavailable;}
     }
-    static int TryDdcBrightness(IntPtr logicalMonitor,int delta,Func<bool> activeRequest,out int percent){
-      percent=-1;
+    static int TryDdcBrightness(IntPtr logicalMonitor,int amount,BrightnessEndpoint expected,Func<bool> activeRequest,out int percent,out BrightnessEndpoint selected){
+      percent=-1;selected=null;
       if(logicalMonitor==IntPtr.Zero)return BrightUnavailable;
       PhysicalMonitor[] physical=new PhysicalMonitor[1];bool attempted=false,accepted=false;
       try{
@@ -2679,9 +2802,13 @@ namespace KeySwitch21 {
         if(!GetNumberOfPhysicalMonitorsFromHMONITOR(logicalMonitor,out count)||count!=1)return count>1?BrightAmbiguous:BrightUnavailable;
         if(!GetPhysicalMonitorsFromHMONITOR(logicalMonitor,1,physical)||physical[0].Handle==IntPtr.Zero)return BrightUnavailable;
         IntPtr handle=physical[0].Handle;
+        string display=BrightnessDisplayName(logicalMonitor),description=physical[0].Description;
+        if(expected!=null&&(!String.Equals(expected.Display,display,StringComparison.OrdinalIgnoreCase)||!String.Equals(expected.Description,description,StringComparison.Ordinal)))return BrightUnavailable;
         if(!GetMonitorCapabilities(handle,out capabilities,out temperatures)||(capabilities&2)==0)return BrightUnavailable;
         if(!GetMonitorBrightness(handle,out min,out current,out max)||min>=max||current<min||current>max)return BrightUnavailable;
-        uint next=BrightnessStep(min,current,max,delta);
+        uint next=expected==null?BrightnessStep(min,current,max,amount):BrightnessTarget(min,max,amount);
+        int delta=next>current?1:next<current?-1:0;
+        if(!String.IsNullOrEmpty(display)&&!String.IsNullOrEmpty(description))selected=new BrightnessEndpoint{Monitor=logicalMonitor,Display=display,Description=description};
         if(next==current){percent=BrightnessPercentage(min,current,max);return BrightLimit;}
         if(!activeRequest())return BrightCancelled;
         attempted=true;
@@ -2694,7 +2821,7 @@ namespace KeySwitch21 {
           if(!activeRequest())return BrightCancelled;
           uint afterMin,after,afterMax;
           try{
-            if(GetMonitorBrightness(handle,out afterMin,out after,out afterMax)&&afterMin==min&&afterMax==max&&after>=min&&after<=max&&BrightnessDirectionChanged(current,after,delta)){
+            if(GetMonitorBrightness(handle,out afterMin,out after,out afterMax)&&afterMin==min&&afterMax==max&&after>=min&&after<=max&&(expected==null?BrightnessDirectionChanged(current,after,delta):after==next)){
               percent=BrightnessPercentage(min,after,max);return BrightApplied;
             }
           }catch{}
@@ -2703,24 +2830,43 @@ namespace KeySwitch21 {
       }catch{return attempted?BrightnessWriteOutcome(accepted,false):BrightUnavailable;}
       finally{if(physical[0].Handle!=IntPtr.Zero){try{DestroyPhysicalMonitor(physical[0].Handle);}catch{}}}
     }
-    void ChangeBrightness(int delta,bool externalOnly=false){
-      if(System.Threading.Interlocked.Exchange(ref brightnessBusy,1)!=0)return;
+    void ChangeBrightness(int delta,bool externalOnly=false){StartBrightness(delta,externalOnly,null);}
+    bool ChangeBrightnessAbsolute(int target){
+      var endpoint=brightnessEndpoint;
+      return endpoint!=null&&StartBrightness(target,false,endpoint);
+    }
+    bool StartBrightness(int amount,bool externalOnly,BrightnessEndpoint expected){
+      if(System.Threading.Interlocked.CompareExchange(ref brightnessBusy,1,0)!=0)return false;
+      brightnessEndpoint=null;
       int generation=System.Threading.Volatile.Read(ref brightnessGeneration);
       IntPtr target=Handle, monitor=IntPtr.Zero;int logicalScreens=0;
-      try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;brightnessArea=Screen.FromPoint(p).WorkingArea;monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
+      if(expected!=null)monitor=expected.Monitor;
+      else try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;brightnessArea=Screen.FromPoint(p).WorkingArea;monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
       catch{} // WMI can still work even if no desktop screen is discoverable.
-      System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused){
+      bool queued=System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused){
         Func<bool> activeRequest=delegate{return System.Threading.Volatile.Read(ref brightnessGeneration)==generation;};
         int result=BrightUnavailable,percent=-1;
+        bool posted=false;BrightnessEndpoint selected=null;
         try{
           if(activeRequest()){
-            if(!externalOnly)result=TryWmiBrightness(delta,activeRequest,out percent);
-            if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly))result=TryDdcBrightness(monitor,delta,activeRequest,out percent);
-            else if(result==BrightUnavailable&&logicalScreens>1)result=BrightAmbiguous;
+            // Absolute slider gestures never switch provider or display.
+            if(expected!=null){
+              if(expected.WmiId!=null)result=TryWmiBrightness(amount,expected,activeRequest,out percent,out selected);
+              else result=TryDdcBrightness(monitor,amount,expected,activeRequest,out percent,out selected);
+            }else{
+              if(!externalOnly)result=TryWmiBrightness(amount,null,activeRequest,out percent,out selected);
+              if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly))result=TryDdcBrightness(monitor,amount,null,activeRequest,out percent,out selected);
+              else if(result==BrightUnavailable&&logicalScreens>1)result=BrightAmbiguous;
+            }
           }
-          if(activeRequest())PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(PackBrightnessResult(result,percent)),new IntPtr(generation));
-        }catch{}finally{System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
+          if(activeRequest()){
+            completionEndpoint=(result==BrightApplied||result==BrightLimit)&&percent>=0?selected:null;
+            posted=PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(PackBrightnessResult(result,percent)),new IntPtr(generation));
+          }
+        }catch{}finally{if(!posted)System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
       });
+      if(!queued)System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
+      return queued;
     }
     public static GlassOptions BrightnessGlassOptions=GlassOptions.Default;
     static void HideBrightnessOverlay(){if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed){try{bool wasVisible=brightnessOverlay.Visible;brightnessOverlay.Dismiss();if(wasVisible)DwmFlush();}catch{}}}
@@ -2751,7 +2897,10 @@ namespace KeySwitch21 {
           Rectangle area=brightnessArea.Width>0?brightnessArea:Screen.FromPoint(Cursor.Position).WorkingArea;
           brightnessOverlay.SetGlassOptions(BrightnessGlassOptions);
           if(result==BrightPending)brightnessOverlay.PresentUnconfirmed(area);
-          else brightnessOverlay.Present(BrightnessResultPercent(packed),result==BrightLimit,area);
+          else{
+            brightnessOverlay.Present(BrightnessResultPercent(packed),result==BrightLimit,area);
+            if(brightnessEndpoint!=null)brightnessOverlay.SetAdjustmentHandler(ChangeBrightnessAbsolute);
+          }
         }catch{}
         return;
       }
@@ -3029,7 +3178,12 @@ namespace KeySwitch21 {
       }
     }
     protected override void WndProc(ref Message m) {
-      if(m.Msg==WM_BRIGHTNESS_RESULT){if(m.LParam.ToInt32()==brightnessGeneration)ShowBrightnessResult(m.WParam.ToInt32());return;}
+      if(m.Msg==WM_BRIGHTNESS_RESULT){
+        bool current=m.LParam.ToInt32()==brightnessGeneration;
+        brightnessEndpoint=current?completionEndpoint:null;completionEndpoint=null;
+        System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
+        if(current)ShowBrightnessResult(m.WParam.ToInt32());return;
+      }
       if(m.Msg==0x8043){
         if(screenshotHook!=null&&m.LParam.ToInt32()==screenshotGeneration&&unchecked((uint)(Environment.TickCount-GetMessageTime()))<1500){
           int action=m.WParam.ToInt32();
@@ -4753,7 +4907,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.13 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.14 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4800,7 +4954,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.13 Beta'
+    'LAYR 4.1.14 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -4983,7 +5137,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.13'){
+    if($latest -gt [version]'4.1.14'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

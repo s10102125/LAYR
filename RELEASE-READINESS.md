@@ -1,4 +1,4 @@
-# LAYR 4.1.13 Beta — 發布驗收
+# LAYR 4.1.14 Beta — 發布驗收
 
 本版是功能完整的預發布版本，**不是已認證的正式穩定版**。HP Victus 15 / HJ-821 是主要實機目標，第三方 Interception 驅動仍為選用且相容性待驗。其他品牌可先試用無需驅動的快捷鍵；不宣稱支援其內建鍵盤屏蔽。
 
@@ -21,6 +21,7 @@ Windows GitHub Actions 必須成功執行 tests/Validate-Windows.ps1 和 install
 | 介面與規則管理 | 合成幾何、WinForms 控制項、衝突、設定與範本測試 |
 | 首次設定與 Fn | 實際主畫面佈局與動作、候選歧義、已選裝置缺席、核准閘門、兩種 Fn 方向路由；實體鍵盤待驗 |
 | 工作列與通知 | Windows Shell 實際程序、捷徑、視窗屬性及 WinForms 通知按鈕回呼；實機圖示與驅動恢復待驗 |
+| 滑鼠亮度滑桿 | DPI 命中、合成滑鼠拖曳單次提交／取消、目標與讀回分離、WMI/DDC 安全級距；真實滑鼠與螢幕待驗 |
 | EXE 及 ZIP | 編譯、內嵌資源、ZIP 每個來源檔及 SHA-256 清單核對 |
 
 以 [Actions](https://github.com/s10102125/LAYR/actions) 的對應提交執行結果為準，不將模擬測試視為實機驗收。
