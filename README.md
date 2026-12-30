@@ -14,11 +14,11 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.1.8 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.1.9 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
-## 快速開始（4.1.8）
+## 快速開始（4.1.9）
 
 1. 開啟 LAYR，接上外接鍵盤，程式會自動辨識。
 2. 如果辨識到唯一支援的 HP 內建鍵盤與外接鍵盤，直接按「開始自動切換」，確認一次安全提示。若尚未安裝選用驅動，畫面先提供安裝入口；需要重新開機。
@@ -174,8 +174,8 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.1.8（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.1.8-beta/LAYR-Setup-v4.1.8-x64.exe) — 單一安裝程式。
-- [v4.1.8 ZIP 備用安裝包](downloads/LAYR-v4.1.8-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.1.9（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.1.9-beta/LAYR-Setup-v4.1.9-x64.exe) — 單一安裝程式。
+- [v4.1.9 ZIP 備用安裝包](downloads/LAYR-v4.1.9-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -286,6 +286,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.1.9 | 可選光學液態玻璃、折射／色散／形變與預覽（Beta） |
 | 4.1.8 | Windows 原生 Acrylic 背景材質與備援（Beta） |
 | 4.1.7 | 液態玻璃亮度浮動提示、主題及動畫（Beta） |
 | 4.1.6 | Windows 原生通知、選定鍵盤精確連線監測（Beta） |
@@ -354,3 +355,6 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 ### 4.1.8 原生背景模糊
 若 Windows 11 支援 Desktop Acrylic、透明效果開啟且非高對比度，LAYR 請求系統合成器提供即時背景模糊，再疊加玻璃光澤與亮度條。若不支援就回退到原有半透明／不透明玻璃材質。無額外桌面擷取或上傳，未實作光學折射、色散或形變；實際背景模糊須在目標電腦確認。
+
+### 4.1.9 光學液態玻璃
+Keyboard Studio → 設定與診斷 → 亮度樣式，選擇「液態玻璃（折射與色散）」並儲存。七項數值可調，亦可預覽而不改變螢幕亮度。預設仍為 Windows Acrylic。光學模式在浮窗顯示前才取樣其小區域一次（最多 840×240 像素），僅在記憶體中進行位移、RGB 色散與模糊，不保存、不上傳、不連續擷取；背景變動須等下一次提示重新取樣。高對比度、透明效果關閉、範圍或逾時不符時回退至原生或安全材質，匯入備份不自動啟用光學取樣。HP 實機效果仍待驗。

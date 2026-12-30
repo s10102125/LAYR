@@ -690,7 +690,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
     function State{}
     $studioTokens=$null;$studioErrors=$null
     $astStudio=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$studioTokens,[ref]$studioErrors)
-    foreach($name in @('Get-ShortcutRules','Clean-AppLabel','Get-FunctionRows','Action-Name','Observation-AgeMs','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
+    foreach($name in @('Get-ShortcutRules','Clean-AppLabel','Get-FunctionRows','Action-Name','Observation-AgeMs','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control','Get-GlassOptions','Glass-SettingsRecord')){
       $definition=$astStudio.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
       . ([scriptblock]::Create($definition.Extent.Text))
     }
@@ -798,6 +798,38 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $nativeGlass.Dismiss();if($nativeGlass.Visible){throw 'Native glass immediate dismissal failed'}
       }finally{$nativeGlass.Dispose()}
       Write-Host '16-case Acrylic policy, alpha material, native attempt and fallback passed.'
+      if(!$sGlass -or [KeySwitch21.GlassOptions]::Default.Optical){throw 'Optical consent or settings entry regression'}
+      $o=[KeySwitch21.GlassOptions]::new($true,999,-3,99,-1,99,999,999)
+      if(!$o.Optical -or $o.Refraction -ne 40 -or $o.Dispersion -ne 0 -or $o.Blur -ne 8 -or $o.Band -ne 4 -or $o.BorderWidth -ne 30 -or $o.BorderOpacity -ne 100 -or $o.Shape -ne 350){throw 'Optical bounds regression'}
+      $record=Glass-SettingsRecord $o
+      if(!(Get-GlassOptions $record).Same($o) -or (Get-GlassOptions $null).Optical -or (Get-GlassOptions ([pscustomobject]@{Mode='invalid'})).Optical){throw 'Optical mode preferences regression'}
+      $sampleBounds=[Drawing.Rectangle]::new(-1500,100,336,76)
+      $monitorBounds=[Drawing.Rectangle]::new(-1920,0,1920,1080)
+      foreach($bits in 0..7){
+        $enabled=($bits -band 1) -ne 0;$transparency=($bits -band 2) -ne 0;$contrast=($bits -band 4) -ne 0
+        if([KeySwitch21.LiquidGlassMaterial]::CaptureAllowed($enabled,$transparency,$contrast,$sampleBounds,$monitorBounds) -ne ($bits -eq 3)){throw 'Optical local sampling gate regression'}
+      }
+      if([KeySwitch21.LiquidGlassMaterial]::CaptureAllowed($true,$true,$false,[Drawing.Rectangle]::new(-1500,100,841,76),$monitorBounds) -or
+         [KeySwitch21.LiquidGlassMaterial]::CaptureAllowed($true,$true,$false,[Drawing.Rectangle]::new(-50,100,336,76),$monitorBounds)){throw 'Optical capture exceeded bounded monitor rectangle'}
+      $synthetic=[Drawing.Bitmap]::new(120,60,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      $plain=$bent=$prism=$blurred=$null
+      try{
+        for($yy=0;$yy -lt 60;$yy++){for($xx=0;$xx -lt 120;$xx++){
+          $gray=[int](($yy*4+$xx*2)%256)
+          $synthetic.SetPixel($xx,$yy,[Drawing.Color]::FromArgb($gray,$gray,$gray))
+        }}
+        $plain=[KeySwitch21.LiquidGlassMaterial]::Render($synthetic,[KeySwitch21.GlassOptions]::new($true,0,0,0,24,15,51,200),$false)
+        $bent=[KeySwitch21.LiquidGlassMaterial]::Render($synthetic,[KeySwitch21.GlassOptions]::new($true,28,0,0,24,15,51,200),$false)
+        $prism=[KeySwitch21.LiquidGlassMaterial]::Render($synthetic,[KeySwitch21.GlassOptions]::new($true,28,10,0,24,15,51,200),$false)
+        $blurred=[KeySwitch21.LiquidGlassMaterial]::Render($synthetic,[KeySwitch21.GlassOptions]::new($true,28,10,5,24,15,51,200),$false)
+        if($plain.GetPixel(60,3).ToArgb() -eq $bent.GetPixel(60,3).ToArgb() -or $bent.GetPixel(60,3).ToArgb() -eq $prism.GetPixel(60,3).ToArgb()){throw 'Optical refraction/dispersion did not alter actual texture pixels'}
+        if($prism.GetPixel(60,3).R -eq $prism.GetPixel(60,3).B -or $blurred.Width -ne 120 -or $blurred.Height -ne 60 -or $blurred.GetPixel(60,3).A -ne 255){throw 'Optical color channels or output bounds regression'}
+        $different=$false
+        for($yy=3;$yy -lt 57;$yy+=5){for($xx=3;$xx -lt 117;$xx+=5){if($prism.GetPixel($xx,$yy).ToArgb() -ne $blurred.GetPixel($xx,$yy).ToArgb()){$different=$true}}}
+        if(!$different){throw 'Interior blur did not alter texture'}
+      }finally{foreach($image in @($synthetic,$plain,$bent,$prism,$blurred)){if($image){$image.Dispose()}}}
+      Write-Host 'Liquid glass bounded capture policy, opt-in, synthetic refraction, dispersion, blur and setting roundtrip passed (no desktop pixels sampled).'
+
       $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
       if(!$quickBrowser.ShortcutsEnabled -or $quickBrowser.ShortcutRules.Count -ne 3 -or !($quickBrowser.ShortcutRules | Where-Object {$_.Key -eq 172 -and $_.Action -eq 'BrightnessDown'})){throw 'BrowserHome quick plan failed or lost Insert pair'}
       $quickBrowserApp=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
@@ -980,7 +1012,12 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $serialized=$fixture | ConvertTo-Json -Depth 12 -Compress
       $data=$serialized | ConvertFrom-Json
       $machine=[pscustomobject]@{Internal='ACPI\HPQ8001\local';External='USB\VID_1234&PID_5678\local';Startup=$false;CaptureFolder='C:\local-capture'}
+      $data | Add-Member -NotePropertyName BrightnessGlass -NotePropertyValue ([pscustomobject]@{Mode='Optical'}) -Force
       $restored=Convert-RestoreSettings $data $machine
+      if($restored.BrightnessGlass.Mode -ne 'Acrylic'){throw 'Backup silently opted into desktop sampling'}
+      $machineOptical=$machine | Select-Object *
+      $machineOptical | Add-Member -NotePropertyName BrightnessGlass -NotePropertyValue (Glass-SettingsRecord ([KeySwitch21.GlassOptions]::new($true,22,3,2,18,15,51,245)))
+      if((Convert-RestoreSettings $data $machineOptical).BrightnessGlass.Mode -ne 'Optical'){throw 'Existing local material choice lost in restore'}
       if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoShield -or $restored.AutoShieldInternal -or $restored.AutoShieldExternal -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices -or $restored.CaptureFolder -ne $machine.CaptureFolder){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
       if(@($restored.Profiles | Where-Object {$_.ShortcutsEnabled -or $_.AdvancedEnabled -or $_.FunctionRowsEnabled}).Count){throw 'Inactive profile restored enabled'}
       $summary=Get-KeyTestSummary 45 8 $restored
