@@ -1,6 +1,6 @@
 # LAYR UI/UX design direction
 
-LAYR is a Windows WinForms keyboard utility, not a mobile app. Design principles are adapted from [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (desktop-neutral accessibility, interaction, state clarity and performance) and [Liquid Glass prompt guide](https://liquidglassdesign.com/zh/blog/liquid-glass-prompt), with the user's violet/orange glass reference. The installed environment does not contain the full Pro Max CLI, and it has no WinForms-specific stack; the published rules and relevant design references were reviewed directly instead.
+LAYR is a Windows WinForms keyboard utility, not a mobile app. Design principles are adapted from [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (desktop-neutral accessibility, interaction, state clarity and performance) and [Liquid Glass prompt guide](https://liquidglassdesign.com/blog/liquid-glass-prompt), with the user's violet/orange glass reference. The installed environment does not contain the full Pro Max CLI, and it has no WinForms-specific stack; the published rules and relevant design references were reviewed directly instead.
 
 ## Visual system
 
@@ -21,3 +21,8 @@ LAYR is a Windows WinForms keyboard utility, not a mobile app. Design principles
 ## Validation
 
 Windows CI checks real control bounds, target heights, contrast, recovery state, glass rendering and pixel geometry. Mixed-DPI visual inspection, real hardware readback, and accessibility technology testing require a Windows hardware session; don't describe those as verified until performed.
+
+
+## 4.1.17 brightness redesign
+
+The guide distinguishes an actual refracted backdrop from frosted blur. The glass is thin, with a clear centre, one directional upper rim highlight and restrained dispersion. The redesigned 360 × 74 DIP control places labels above a 304 DIP interactive track. The default clear layer uses real per-pixel compositor opacity (no captured desktop), while the explicit optical option applies a local one-shot lens; its image is not a live backdrop. An opaque fallback protects system accessibility preferences. Track thickness is independent of material (4–18 DIP), and adjusting it during preview redraws existing artwork without capturing again. After clicking the actual slider, the panel persists until its close control or safety dismissal; hovering also pauses the ordinary eight-second timeout.

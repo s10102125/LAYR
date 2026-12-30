@@ -14,4 +14,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate PowerShell and compile Windows components
         shell: powershell
+        env:
+          LAYR_UI_PREVIEW_DIR: ${{ runner.temp }}/layr-ui
         run: ./tests/Validate-Windows.ps1
+      - name: Upload rendered UI samples
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAYR-brightness-render
+          path: ${{ runner.temp }}/layr-ui/*.png
+          if-no-files-found: error

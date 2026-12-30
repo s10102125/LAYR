@@ -262,14 +262,19 @@ if([KeySwitch21.HotkeyWindow]::ChooseWmiTarget(50,0,$null) -ne 5 -or [KeySwitch2
 foreach($case in @(@(0,100,0,5),@(0,100,100,100),@(10,60,50,35),@(0,1,0,1),@(0,7,55,4))){
   if([KeySwitch21.HotkeyWindow]::BrightnessTarget($case[0],$case[1],$case[2]) -ne $case[3]){throw 'Absolute DDC target regression'}
 }
-foreach($width in @(300,375,450,600)){
-  $size=[Drawing.Size]::new($width,[int]($width*44/300))
-  if(![KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width*168/300),[int]($size.Height/2)),$size) -or
-     [KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width*50/300),[int]($size.Height/2)),$size) -or
-     [KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width*260/300),[int]($size.Height/2)),$size) -or
-     [KeySwitch21.BrightnessOverlay]::SliderTargetAt([int]($width*168/300),$width) -ne 50 -or
-     [KeySwitch21.BrightnessOverlay]::SliderTargetAt(-25,$width) -ne 5 -or [KeySwitch21.BrightnessOverlay]::SliderTargetAt($width+25,$width) -ne 100){throw 'DPI slider hit test or clamping regression'}
+foreach($width in @(360,450,540,720)){
+  $size=[Drawing.Size]::new($width,[int]($width*74/360))
+  if(![KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width/2),[int]($size.Height*52/74)),$size) -or
+     [KeySwitch21.BrightnessOverlay]::SliderHitTest([Drawing.Point]::new([int]($width/2),[int]($size.Height*21/74)),$size) -or
+     ![KeySwitch21.BrightnessOverlay]::CloseHitTest([Drawing.Point]::new([int]($width*336/360),[int]($size.Height*21/74)),$size) -or
+     [KeySwitch21.BrightnessOverlay]::CloseHitTest([Drawing.Point]::new([int]($width/2),[int]($size.Height*52/74)),$size) -or
+     [KeySwitch21.BrightnessOverlay]::SliderTargetAt([int]($width/2),$width) -ne 50 -or
+     [KeySwitch21.BrightnessOverlay]::SliderTargetAt(-25,$width) -ne 5 -or [KeySwitch21.BrightnessOverlay]::SliderTargetAt($width+25,$width) -ne 100){throw 'DPI slider/close hit test or clamping regression'}
 }
+if(![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($true,$false,$false,$false,90000) -or
+   ![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($false,$true,$false,$false,90000) -or
+   ![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($false,$false,$true,$false,90000) -or
+   [KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($false,$false,$false,$true,13000)){throw 'Persistent adjustment/idle policy regression'}
 Write-Host 'Absolute WMI/DDC target, safe floor and DPI-aware slider hit tests passed (no hardware write).'
 foreach($bits in 0..3){
   $accepted=($bits -band 1) -ne 0;$confirmed=($bits -band 2) -ne 0
@@ -850,7 +855,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         if(![KeySwitch21.GlassPixelGeometry]::SameCapture($negative,$negative,[Drawing.Rectangle]::new(-1920,-1080,1920,1080))){throw 'Negative monitor geometry incorrectly rejected'}
         foreach($dpi in @(96,120,144,192)){
           $pixels=[KeySwitch21.GlassPixelGeometry]::CapsulePixels($dpi)
-          if($pixels.Width -ne [int](336*$dpi/96) -or $pixels.Height -ne [int](52*$dpi/96)){throw 'Device pixel capsule size regression'}
+          if($pixels.Width -ne [int](360*$dpi/96) -or $pixels.Height -ne [int](74*$dpi/96)){throw 'Device pixel capsule size regression'}
         }
         $dockLocation=[KeySwitch21.GlassPixelGeometry]::OverlayLocation($workArea,[Drawing.Size]::new(375,55))
         if(($dockLocation.Y+55) -ne ($workArea.Bottom-80)){throw 'Dock clearance regression'}
@@ -869,17 +874,25 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
           $prefer=($bits -band 1) -ne 0;$transparency=($bits -band 2) -ne 0;$contrast=($bits -band 4) -ne 0;$composition=($bits -band 8) -ne 0
           if([KeySwitch21.BrightnessOverlay]::NativeBackdropAllowed($prefer,$transparency,$contrast,$composition) -ne ($bits -eq 11)){throw 'Native backdrop policy regression'}
         }
-        $material=$overlay.RenderPreview($true);$solid=$overlay.RenderPreview($false)
+        $material=$overlay.RenderPreview($true);$solid=$overlay.RenderPreview($false);$transparent=$overlay.RenderClearPreview()
         try{
-          # 300x44 layout has a centered progress bar. Sample the two exposed
-          # glass bands instead of the opaque progress ink, at four locations.
+          # Sample two exposed glass bands, avoiding text, slider and rim.
           foreach($fx in @(0.45,0.60)){
-            foreach($fy in @(0.25,0.75)){
+            foreach($fy in @(0.43,0.87)){
               $x=[int]($material.Width*$fx);$y=[int]($material.Height*$fy)
-              if($material.GetPixel($x,$y).A -ge 90 -or $solid.GetPixel($x,$y).A -ne 255){throw "Native Acrylic alpha surface opaque or fallback not opaque at $x,$y"}
+              if(![Windows.Forms.SystemInformation]::HighContrast){
+                if($material.GetPixel($x,$y).A -ge 90 -or $solid.GetPixel($x,$y).A -ne 255){throw "Native Acrylic alpha surface opaque or fallback not opaque at $x,$y"}
+                $a=$transparent.GetPixel($x,$y).A
+                if($a -lt 85 -or $a -gt 200){throw "Clear glass did not preserve desktop visibility at ${x},${y}: alpha=$a"}
+              }
             }
           }
-        }finally{$material.Dispose();$solid.Dispose()}
+          if($transparent.GetPixel(0,0).A -ne 0){throw 'Clear layered corner is not transparent'}
+          if($env:LAYR_UI_PREVIEW_DIR){
+            $null=New-Item -ItemType Directory -Force -Path $env:LAYR_UI_PREVIEW_DIR
+            $transparent.Save((Join-Path $env:LAYR_UI_PREVIEW_DIR 'brightness-clear.png'),[Drawing.Imaging.ImageFormat]::Png)
+          }
+        }finally{$material.Dispose();$solid.Dispose();$transparent.Dispose()}
         # Invoke actual overlay pointer event handlers with a fake asynchronous
         # brightness endpoint. No physical mouse movement or brightness write.
         $script:sliderWrites=0;$script:sliderValue=-1
@@ -889,7 +902,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $flags=[Reflection.BindingFlags]'Instance,NonPublic'
         $t=$overlay.GetType()
         $down=$t.GetMethod('OnMouseDown',$flags);$move=$t.GetMethod('OnMouseMove',$flags);$up=$t.GetMethod('OnMouseUp',$flags)
-        $y=[int]($overlay.ClientSize.Height/2);$x1=[int]($overlay.ClientSize.Width*168/300);$x2=[int]($overlay.ClientSize.Width*227/300)
+        $y=[int]($overlay.ClientSize.Height*52/74);$x1=[int]($overlay.ClientSize.Width/2);$x2=[int]($overlay.ClientSize.Width*334/360)
         $left=[Windows.Forms.MouseButtons]::Left
         $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x1,$y,0)))
         if(!$overlay.SliderDragging -or $script:sliderWrites -ne 1 -or [Math]::Abs($script:sliderValue-50) -gt 1 -or !$overlay.SliderPending -or $overlay.CurrentPercent -ne 57){throw 'First mouse-down must submit immediately without fabricating readback'}
@@ -902,7 +915,11 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
         $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
         $overlay.CompleteSliderReadback(100)
-        if($script:sliderWrites -ne 2 -or $overlay.SliderPending -or $overlay.CurrentPercent -ne 100){throw 'Slider duplicated final write or failed to show confirmed value'}
+        if($script:sliderWrites -ne 2 -or $overlay.SliderPending -or $overlay.CurrentPercent -ne 100 -or !$overlay.SliderPinned){throw 'Slider duplicated final write or failed to show confirmed value/keep panel open'}
+        $cx=[int]($overlay.ClientSize.Width*336/360);$cy=[int]($overlay.ClientSize.Height*21/74)
+        $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$cx,$cy,0)))
+        if($overlay.Visible -or $overlay.SliderPinned -or $overlay.SliderAvailable){throw 'Close control did not dismiss persistent panel'}
+        $overlay.Present(100,$false,$area)
         $overlay.SetAdjustmentHandler($callback)
         $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x1,$y,0)))
         $move.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,0,$x2,$y,0)))
@@ -911,6 +928,12 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $overlay.CompleteSliderReadback(50)
         if($script:sliderWrites -ne 3 -or $overlay.SliderDragging -or $overlay.SliderAvailable){throw 'Dismissed drag issued a queued write'}
         $overlay.Preview($area);$overlay.SetAdjustmentHandler($callback)
+        $overlay.PreviewTrackHeight(4);$thinTrack=$overlay.RenderPreview($false)
+        $overlay.PreviewTrackHeight(18);$thickTrack=$overlay.RenderPreview($false)
+        try{
+          $x=[int]($thinTrack.Width*100/360);$y=[int]($thinTrack.Height*45/74)
+          if($thinTrack.GetPixel($x,$y).ToArgb() -eq $thickTrack.GetPixel($x,$y).ToArgb()){throw 'Changing track thickness did not affect rendered slider'}
+        }finally{$thinTrack.Dispose();$thickTrack.Dispose()}
         if($overlay.SliderAvailable){throw 'Preview incorrectly enabled hardware slider'}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
@@ -936,8 +959,8 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $nativeGlass.Refresh()
         if(!$nativeGlass.Visible -or $nativeGlass.CurrentPercent -ne 42){throw 'Native glass/fallback presentation failed'}
         if($nativeGlass.NativeBackdropConfigured -and $nativeGlass.Opacity -ne 1){throw 'Native Acrylic must stay non-layered'}
-        Write-Host ('Native DWM Acrylic request configured: '+$nativeGlass.NativeBackdropConfigured+' (actual composition/blur not visually verified)')
-        if($nativeGlass.MaterialMode -notin @('acrylic-request','translucent-fallback','solid-fallback')){throw 'Native material status inaccurate'}
+        Write-Host ('Default material: '+$nativeGlass.MaterialMode+'; per-pixel compositor: '+$nativeGlass.PixelGlassActive+' (physical display appearance not verified)')
+        if($nativeGlass.MaterialMode -notin @('clear-layered','acrylic-request','translucent-fallback','solid-fallback')){throw 'Native material status inaccurate'}
         $lastMode=$nativeGlass.MaterialMode
         $nativeGlass.Dismiss();if($nativeGlass.MaterialMode -ne $lastMode){throw 'Last material diagnostic lost after dismissal'}
         if($nativeGlass.Visible){throw 'Native glass immediate dismissal failed'}
@@ -946,6 +969,9 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if(!$sGlass -or [KeySwitch21.GlassOptions]::Default.Optical){throw 'Optical consent or settings entry regression'}
       $o=[KeySwitch21.GlassOptions]::new($true,999,-3,99,-1,99,999,999)
       if(!$o.Optical -or $o.Refraction -ne 40 -or $o.Dispersion -ne 0 -or $o.Blur -ne 8 -or $o.Band -ne 4 -or $o.BorderWidth -ne 30 -or $o.BorderOpacity -ne 100 -or $o.Shape -ne 350){throw 'Optical bounds regression'}
+      $thick=[KeySwitch21.GlassOptions]::new($false,24,2,0,10,9,78,260,99)
+      $thin=$thick.WithTrackHeight(-10)
+      if($thick.TrackHeight -ne 18 -or $thin.TrackHeight -ne 4 -or $thin.Same($thick) -or !(Get-GlassOptions (Glass-SettingsRecord $thick)).Same($thick) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic'})).TrackHeight -ne 10){throw 'Track thickness bounds, legacy migration or settings roundtrip failed'}
       $record=Glass-SettingsRecord $o
       if(!(Get-GlassOptions $record).Same($o) -or (Get-GlassOptions $null).Optical -or (Get-GlassOptions ([pscustomobject]@{Mode='invalid'})).Optical){throw 'Optical mode preferences regression'}
       $sampleBounds=[Drawing.Rectangle]::new(-1500,100,336,76)
@@ -1009,6 +1035,19 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $layerOverlay.PreviewTexture($syntheticTexture,$area)
         if(!$layerOverlay.Visible -or !$layerOverlay.OpticalTextureActive){throw ('Synthetic optical overlay presentation failed: visible='+$layerOverlay.Visible+' texture='+$layerOverlay.OpticalTextureActive+' layered='+$layerOverlay.PixelGlassActive)}
         $alphaArt=$layerOverlay.RenderOpticalPreview($syntheticTexture)
+        if($env:LAYR_UI_PREVIEW_DIR){
+          $splitDemo=[Drawing.Bitmap]::new(360,74,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+          $demoG=[Drawing.Graphics]::FromImage($splitDemo)
+          try{
+            $demoG.Clear([Drawing.Color]::FromArgb(46,25,82))
+            $demoG.FillEllipse([Drawing.Brushes]::DarkViolet,-60,-50,280,180)
+            $demoG.FillEllipse([Drawing.Brushes]::Coral,170,-60,280,180)
+            for($x=0;$x -lt 360;$x+=31){$demoG.DrawLine([Drawing.Pens]::OldLace,$x,0,($x+35),74)}
+          }finally{$demoG.Dispose()}
+          $demoTexture=[KeySwitch21.LiquidGlassMaterial]::Render($splitDemo,[KeySwitch21.GlassOptions]::Default,$false)
+          $demoUi=$layerOverlay.RenderOpticalPreview($demoTexture)
+          try{$demoUi.Save((Join-Path $env:LAYR_UI_PREVIEW_DIR 'brightness-optical.png'),[Drawing.Imaging.ImageFormat]::Png)}finally{$demoUi.Dispose();$demoTexture.Dispose();$splitDemo.Dispose()}
+        }
         if($alphaArt.GetPixel(0,0).A -ne 0 -or $alphaArt.GetPixel([int]($alphaArt.Width/2),[int]($alphaArt.Height/2)).A -ne 255){throw 'Per-pixel transparent corner or opaque body regression'}
         $partial=$false
         for($yy=0;$yy -lt 25;$yy++){for($xx=0;$xx -lt 35;$xx++){if($alphaArt.GetPixel($xx,$yy).A -gt 0 -and $alphaArt.GetPixel($xx,$yy).A -lt 255){$partial=$true}}}

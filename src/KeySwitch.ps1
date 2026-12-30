@@ -464,7 +464,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.16 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.17 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,574)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -536,7 +536,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.16 Beta' 500 29 126 26
+$ver=Label '4.1.17 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -864,14 +864,14 @@ function Get-GlassOptions($data){
   $default=[KeySwitch21.GlassOptions]::Default
   if($data -isnot [pscustomobject]){return $default}
   $values=@()
-  foreach($name in @('Refraction','Dispersion','Blur','Band','BorderWidth','BorderOpacity','Shape')){
+  foreach($name in @('Refraction','Dispersion','Blur','Band','BorderWidth','BorderOpacity','Shape','TrackHeight')){
     $v=$data.$name
     if(($v -is [int] -or $v -is [long]) -and $v -ge -10000 -and $v -le 10000){$values+=[int]$v}else{$values+=[int]$default.$name}
   }
-  return [KeySwitch21.GlassOptions]::new(($data.Mode -ceq 'Optical'),$values[0],$values[1],$values[2],$values[3],$values[4],$values[5],$values[6])
+  return [KeySwitch21.GlassOptions]::new(($data.Mode -ceq 'Optical'),$values[0],$values[1],$values[2],$values[3],$values[4],$values[5],$values[6],$values[7])
 }
 function Glass-SettingsRecord($o){
-  [pscustomobject]@{Mode=$(if($o.Optical){'Optical'}else{'Acrylic'});Refraction=$o.Refraction;Dispersion=$o.Dispersion;Blur=$o.Blur;Band=$o.Band;BorderWidth=$o.BorderWidth;BorderOpacity=$o.BorderOpacity;Shape=$o.Shape}
+  [pscustomobject]@{Mode=$(if($o.Optical){'Optical'}else{'Acrylic'});Refraction=$o.Refraction;Dispersion=$o.Dispersion;Blur=$o.Blur;Band=$o.Band;BorderWidth=$o.BorderWidth;BorderOpacity=$o.BorderOpacity;Shape=$o.Shape;TrackHeight=$o.TrackHeight}
 }
 $script:shortcutActions=[ordered]@{'全螢幕截圖（剪貼簿）'='Clipboard';'全螢幕截圖（儲存 PNG）'='Save';'開啟螢幕剪取'='Snip';'音量增加'='VolumeUp';'音量減少'='VolumeDown';'靜音／取消靜音'='Mute';'播放／暫停'='PlayPause';'上一首'='Previous';'下一首'='Next';'計算機'='Calculator';'檔案總管'='Explorer';'Windows 設定'='Settings';'鎖定電腦'='Lock';'亮度增加（自動）'='BrightnessUp';'亮度降低（自動）'='BrightnessDown';'外接螢幕亮度增加（游標所在）'='BrightnessExternalUp';'外接螢幕亮度降低（游標所在）'='BrightnessExternalDown'}
 if($script:cfg.Language -eq 'en-US'){
@@ -1489,15 +1489,17 @@ namespace KeySwitch21 {
   // mode is the default; screen sampling requires an explicit local choice.
   public sealed class GlassOptions {
     public readonly bool Optical;
-    public readonly int Refraction,Dispersion,Blur,Band,BorderWidth,BorderOpacity,Shape;
-    public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape){
+    public readonly int Refraction,Dispersion,Blur,Band,BorderWidth,BorderOpacity,Shape,TrackHeight;
+    public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape):this(optical,refraction,dispersion,blur,band,borderWidth,borderOpacity,shape,10){}
+    public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape,int trackHeight){
       Optical=optical;Refraction=Clamp(refraction,0,40);Dispersion=Clamp(dispersion,0,12);
       Blur=Clamp(blur,0,8);Band=Clamp(band,4,36);BorderWidth=Clamp(borderWidth,0,30);
-      BorderOpacity=Clamp(borderOpacity,0,100);Shape=Clamp(shape,100,350);
+      BorderOpacity=Clamp(borderOpacity,0,100);Shape=Clamp(shape,100,350);TrackHeight=Clamp(trackHeight,4,18);
     }
     static int Clamp(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
-    public static GlassOptions Default{get{return new GlassOptions(false,24,2,0,10,9,78,260);}}
-    public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape;}
+    public static GlassOptions Default{get{return new GlassOptions(false,34,2,0,18,9,78,180);}}
+    public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape&&TrackHeight==o.TrackHeight;}
+    public GlassOptions WithTrackHeight(int height){return new GlassOptions(Optical,Refraction,Dispersion,Blur,Band,BorderWidth,BorderOpacity,Shape,height);}
   }
   public static class GlassPixelGeometry {
     [StructLayout(LayoutKind.Sequential)] struct NativeRect {public int Left,Top,Right,Bottom;}
@@ -1546,7 +1548,7 @@ namespace KeySwitch21 {
     }
     public static Size CapsulePixels(uint dpi){
       double scale=Math.Max(96,Math.Min(480,(double)dpi))/96.0;
-      return new Size((int)Math.Round(336*scale),(int)Math.Round(52*scale));
+      return new Size((int)Math.Round(360*scale),(int)Math.Round(74*scale));
     }
     public static Point OverlayLocation(Rectangle area,Size size){
       // Extra clearance over modern floating taskbars/docks.
@@ -1633,9 +1635,9 @@ namespace KeySwitch21 {
       int w=input.Width,h=input.Height;byte[] raw=null,temp=null,soft=null,result=null;Bitmap output=null;
       try{
         raw=Pixels(input);temp=new byte[raw.Length];soft=new byte[raw.Length];result=new byte[raw.Length];
-        double scale=h/44.0;
+        double scale=h/74.0;
         int blur=(int)Math.Round(o.Blur*scale);BlurPass(raw,temp,w,h,blur,true);BlurPass(temp,soft,w,h,blur,false);
-        double radius=h*0.43,band=Math.Max(1,o.Band*scale),strength=o.Refraction*scale,dispersion=o.Dispersion*scale;
+        double radius=h*0.39,band=Math.Max(1,o.Band*scale),strength=o.Refraction*scale,dispersion=o.Dispersion*scale;
         double shape=o.Shape/100.0;
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
           double dx=x+0.5-w/2.0,dy=y+0.5-h/2.0;
@@ -1693,26 +1695,35 @@ namespace KeySwitch21 {
   // Windows desktop acrylic when available, with translucent glass fallback.
   // Optional optical mode uses a bounded local snapshot, never a recording.
   public sealed class BrightnessOverlay : Form {
-    const int HoldMs=3200,EnterMs=150,ExitMs=180,SlideMs=180;
+    const int HoldMs=8000,EnterMs=150,ExitMs=180,SlideMs=180;
     Func<int,bool> sliderRequest;
-    bool sliderDragging,sliderHover,sliderPending,sliderReleaseQueued;
+    bool sliderDragging,sliderHover,sliderPending,sliderReleaseQueued,sliderPinned;
     int sliderTarget,sliderLastSubmitted=-1;
     long sliderSentAt;
     const int SliderIntervalMs=90;
     public bool SliderAvailable {get{return sliderRequest!=null&&!preview&&!syntheticPreview&&percent>=0;}}
     public bool SliderDragging {get{return sliderDragging;}}
     public bool SliderPending {get{return sliderPending;}}
+    public bool SliderPinned {get{return sliderPinned;}}
+    public static bool ShouldKeepVisible(bool pinned,bool dragging,bool hovering,bool pending,long pendingAge){
+      return pinned||dragging||hovering||(pending&&pendingAge<12000);
+    }
+    public static bool CloseHitTest(Point point,Size size){
+      if(size.Width<=0||size.Height<=0)return false;
+      float x=point.X*360F/size.Width,y=point.Y*74F/size.Height;
+      return x>=315&&x<=354&&y>=4&&y<=40;
+    }
     public static bool SliderHitTest(Point point,Size size){
       if(size.Width<=0||size.Height<=0)return false;
-      float x=point.X*300F/size.Width,y=point.Y*44F/size.Height;
-      return x>=103&&x<=230&&y>=5&&y<=39;
+      float x=point.X*360F/size.Width,y=point.Y*74F/size.Height;
+      return x>=18&&x<=342&&y>=38&&y<=69;
     }
     public static int SliderTargetAt(int x,int width){
       if(width<=0)return 5;
-      return Math.Max(5,Math.Min(100,(int)Math.Round((x*300.0/width-110)*100/116,MidpointRounding.AwayFromZero)));
+      return Math.Max(5,Math.Min(100,(int)Math.Round((x*360.0/width-28)*100/304,MidpointRounding.AwayFromZero)));
     }
     void RefreshSlider(){
-      if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();UpdateMaterialStatus();}
+      if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();ConfigureBackdrop();UpdateMaterialStatus();}
       Invalidate();
     }
     void ResetSlider(){
@@ -1729,7 +1740,7 @@ namespace KeySwitch21 {
       if(!IsHandleCreated)return;
       try{
         int style=GetGlassStyle(Handle,EXSTYLE);
-        int next=SliderAvailable?style&~0x20:style|0x20;
+        int next=SliderAvailable||(!preview&&percent>=0)?style&~0x20:style|0x20;
         if(next!=style)SetGlassStyle(Handle,EXSTYLE,next);
       }catch{}
     }
@@ -1750,7 +1761,10 @@ namespace KeySwitch21 {
     }
     protected override void OnMouseDown(MouseEventArgs e){
       base.OnMouseDown(e);
-      if(e.Button!=MouseButtons.Left||!SliderAvailable||!SliderHitTest(e.Location,ClientSize))return;
+      if(e.Button!=MouseButtons.Left||preview)return;
+      if(CloseHitTest(e.Location,ClientSize)){Dismiss();return;}
+      if(!SliderAvailable||!SliderHitTest(e.Location,ClientSize))return;
+      sliderPinned=true;
       if(!sliderPending)sliderLastSubmitted=-1;
       sliderDragging=true;sliderReleaseQueued=false;sliderTarget=SliderTargetAt(e.X,ClientSize.Width);
       Capture=true;presentedAt=motion.ElapsedMilliseconds;SendLatestSlider(presentedAt);RefreshSlider();
@@ -1804,11 +1818,11 @@ namespace KeySwitch21 {
     // captured region from a different screen location.
     void RejectMisalignedTexture(){
       if(opticalTexture==null||syntheticPreview||PhysicalCaptureMatches())return;
-      opticalReason="geometry-changed";ResetOptics();DisablePixelGlass();ConfigureBackdrop();
+      opticalReason="geometry-changed";ResetOptics();if(pixelGlass){if(!PaintPixelGlass(255)){DisablePixelGlass();ConfigureBackdrop();}}else ConfigureBackdrop();
     }
     void UpdateMaterialStatus(){
       MaterialMode=opticalTexture!=null?(pixelGlass?"optical-layered":"optical-region"):
-        nativeBackdrop?"acrylic-request":highContrast||!transparency?"solid-fallback":"translucent-fallback";
+        pixelGlass?"clear-layered":nativeBackdrop?"acrylic-request":highContrast||!transparency?"solid-fallback":"translucent-fallback";
       MaterialReason=syntheticPreview?"synthetic-demo":opticalTexture!=null?(pixelGlass?"":"layered-unavailable"):opticalReason;
     }
     void PrepareBounds(Rectangle area){
@@ -1852,17 +1866,16 @@ namespace KeySwitch21 {
     void ShowPrepared(){
       presentedAt=transitionAt=motion.ElapsedMilliseconds;
       RejectMisalignedTexture();
-      if(opticalTexture!=null){
+      if(transparency&&!highContrast&&(preferNativeBackdrop||opticalTexture!=null)){
         if(nativeBackdrop)DisableBackdrop();
         if(!pixelGlass)EnablePixelGlass();
-      }else{DisablePixelGlass();ConfigureBackdrop();}
-      if(pixelGlass){
-        if(!PaintPixelGlass(255)){DisablePixelGlass();}
-      }
+      }else DisablePixelGlass();
+      if(pixelGlass&&!PaintPixelGlass(255))DisablePixelGlass();
+      if(!pixelGlass)ConfigureBackdrop();
       RejectMisalignedTexture();
       if(!pixelGlass)Opacity=nativeBackdrop||highContrast||!transparency?1:Visible||!animate?GlassOpacity(light):0.80;
-      Invalidate();if(!Visible)Show();
-      if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();Invalidate();}
+      UpdateSliderStyle();Invalidate();if(!Visible)Show();
+      if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();ConfigureBackdrop();Invalidate();}
       RejectMisalignedTexture();Invalidate();
       UpdateMaterialStatus();
       timer.Stop();timer.Start();
@@ -1878,7 +1891,7 @@ namespace KeySwitch21 {
       Region previous=glassRegion;Region=null;glassRegion=null;if(previous!=null)previous.Dispose();
     }
     void EnablePixelGlass(){
-      if(highContrast||!transparency||opticalTexture==null)return;
+      if(highContrast||!transparency)return;
       try{
         Opacity=1;AllowTransparency=false;
         IntPtr hwnd=Handle;
@@ -1898,16 +1911,17 @@ namespace KeySwitch21 {
       DoubleBuffered=true;SetGlassRegion();
     }
     bool PaintPixelGlass(byte alpha){
-      if(!pixelGlass||opticalTexture==null)return false;
+      if(!pixelGlass)return false;
       IntPtr previous=IntPtr.Zero;
       try{
         Rectangle bounds,work;
-        if(!GlassPixelGeometry.TryGet(Handle,out bounds,out work)||!GlassPixelGeometry.SameCapture(opticalBounds,bounds,work)&&!syntheticPreview)return false;
+        if(!GlassPixelGeometry.TryGet(Handle,out bounds,out work)||!work.Contains(bounds)||bounds.Width>1920||bounds.Height>480)return false;
+        if(opticalTexture!=null&&!syntheticPreview&&!GlassPixelGeometry.SameCapture(opticalBounds,bounds,work))return false;
         previous=GlassPixelGeometry.EnterPhysical();if(previous==IntPtr.Zero)return false;
         if(glassSurface==null||glassSurface.Width!=bounds.Width||glassSurface.Height!=bounds.Height){
           ReleaseGlassSurface();glassSurface=new NativeGlassSurface(bounds.Width,bounds.Height);
         }
-        using(var g=Graphics.FromImage(glassSurface.Bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,opticalTexture,bounds.Size);}
+        using(var g=Graphics.FromImage(glassSurface.Bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,opticalTexture,bounds.Size,true);}
         var position=new PixelPoint{X=bounds.X,Y=bounds.Y};
         var size=new PixelSize{Width=bounds.Width,Height=bounds.Height};
         var source=new PixelPoint();
@@ -1985,7 +1999,7 @@ namespace KeySwitch21 {
       MaterialMode=MaterialReason="not-previewed";
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
-      ClientSize=new Size(336,52);BackColor=Color.FromArgb(31,33,38);Cursor=Cursors.Hand;
+      ClientSize=new Size(360,74);BackColor=Color.FromArgb(31,33,38);Cursor=Cursors.Hand;
       DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);
       labelFont=new Font("Microsoft JhengHei UI",13F,FontStyle.Regular,GraphicsUnit.Pixel);
       valueFont=new Font("Segoe UI",17F,FontStyle.Bold,GraphicsUnit.Pixel);
@@ -1993,12 +2007,12 @@ namespace KeySwitch21 {
       SetGlassRegion();
     }
     protected override bool ShowWithoutActivation{get{return true;}}
-    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;if(!SliderAvailable)p.ExStyle|=0x20;return p;}}
+    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;if(!SliderAvailable&&(preview||percent<0))p.ExStyle|=0x20;return p;}}
     protected override void WndProc(ref Message m){
       if(m.Msg==0x84){
         long packed=m.LParam.ToInt64();
         Point point=PointToClient(new Point(unchecked((short)(packed&0xffff)),unchecked((short)((packed>>16)&0xffff))));
-        m.Result=new IntPtr(SliderAvailable&&(sliderDragging||SliderHitTest(point,ClientSize))?1:-1);return;
+        m.Result=new IntPtr(!preview&&percent>=0&&(CloseHitTest(point,ClientSize)||(SliderAvailable&&(sliderDragging||SliderHitTest(point,ClientSize))))?1:-1);return;
       }
       if(m.Msg==0x21){m.Result=new IntPtr(3);return;} // MA_NOACTIVATE: allow pointer input without stealing focus.
       base.WndProc(ref m);
@@ -2008,7 +2022,10 @@ namespace KeySwitch21 {
         bool wasLight=light,wasContrast=highContrast,wasTransparent=transparency;
         ReadTheme();
         if(wasLight!=light||wasContrast!=highContrast||wasTransparent!=transparency){
-          ResetOptics();DisablePixelGlass();opticalReason="theme-changed";ConfigureBackdrop();UpdateMaterialStatus();Invalidate();
+          ResetOptics();DisablePixelGlass();opticalReason="theme-changed";
+          if(transparency&&!highContrast&&preferNativeBackdrop){if(nativeBackdrop)DisableBackdrop();EnablePixelGlass();}
+          if(pixelGlass&&!PaintPixelGlass(255))DisablePixelGlass();
+          if(!pixelGlass)ConfigureBackdrop();UpdateMaterialStatus();Invalidate();
         }else if(m.Msg==0x031E&&!pixelGlass&&opticalTexture==null){ConfigureBackdrop();UpdateMaterialStatus();Invalidate();}
       }
     }
@@ -2122,12 +2139,13 @@ namespace KeySwitch21 {
       SendLatestSlider(now);
       bool hover=SliderAvailable&&SliderHitTest(PointToClient(System.Windows.Forms.Cursor.Position),ClientSize);
       bool hoverChanged=hover!=sliderHover;sliderHover=hover;
-      if(sliderDragging||sliderReleaseQueued||sliderHover||(SliderAvailable&&ClientRectangle.Contains(PointToClient(System.Windows.Forms.Cursor.Position)))||(sliderPending&&now-sliderSentAt<12000))presentedAt=now;
+      bool inside=!preview&&percent>=0&&ClientRectangle.Contains(PointToClient(System.Windows.Forms.Cursor.Position));
+      if(ShouldKeepVisible(sliderPinned,sliderDragging||sliderReleaseQueued,sliderHover||inside,sliderPending,now-sliderSentAt))presentedAt=now;
       long age=now-presentedAt;
       if(age>=HoldMs+ExitMs){Dismiss();return;}
       if(opticalTexture!=null&&!syntheticPreview&&now-lastGeometryCheck>=150){
         lastGeometryCheck=now;RejectMisalignedTexture();
-        if(opticalTexture==null){UpdateMaterialStatus();Invalidate();}
+        if(opticalTexture==null){RefreshSlider();UpdateMaterialStatus();Invalidate();}
       }
       float previousLevel=shownLevel;
       if(percent>=0)shownLevel=animate?ProgressAt(fromLevel,percent,now-transitionAt):percent;
@@ -2135,7 +2153,7 @@ namespace KeySwitch21 {
         byte alpha=255;
         if(animate&&age>=HoldMs)alpha=(byte)Math.Max(1,255-(age-HoldMs)*255/ExitMs);
         if(alpha!=lastPixelAlpha||hoverChanged||Math.Abs(previousLevel-shownLevel)>0.01F){
-          if(!PaintPixelGlass(alpha)){DisablePixelGlass();UpdateMaterialStatus();Invalidate();}
+          if(!PaintPixelGlass(alpha)){DisablePixelGlass();ConfigureBackdrop();UpdateMaterialStatus();Invalidate();}
         }
         return;
       }
@@ -2173,6 +2191,11 @@ namespace KeySwitch21 {
       try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,acrylic);}return bitmap;}
       catch{bitmap.Dispose();throw;}
     }
+    public Bitmap RenderClearPreview(){
+      var bitmap=new Bitmap(ClientSize.Width,ClientSize.Height,PixelFormat.Format32bppPArgb);
+      try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,null,null,true);}return bitmap;}
+      catch{bitmap.Dispose();throw;}
+    }
     public Bitmap RenderOpticalPreview(Bitmap texture){
       var bitmap=new Bitmap(ClientSize.Width,ClientSize.Height,PixelFormat.Format32bppPArgb);
       try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,texture);}return bitmap;}
@@ -2180,93 +2203,104 @@ namespace KeySwitch21 {
     }
     Color OverlayInk(Bitmap texture,RectangleF rect){
       if(highContrast||texture==null)return ForeColor;
-      return LiquidGlassMaterial.ContrastInk(texture,new RectangleF(rect.X/300F,rect.Y/44F,rect.Width/300F,rect.Height/44F));
+      return LiquidGlassMaterial.ContrastInk(texture,new RectangleF(rect.X/360F,rect.Y/74F,rect.Width/360F,rect.Height/74F));
     }
-    Color OverlayOutline(Color ink,bool optical){
-      if(highContrast)return Color.Transparent;
-      if(optical)return ink.ToArgb()==Color.Black.ToArgb()?Color.FromArgb(220,255,255,255):Color.FromArgb(220,0,0,0);
-      return light?Color.FromArgb(170,255,255,255):Color.FromArgb(170,0,0,0);
-    }
-    void RenderMaterial(Graphics g,bool acrylic,Bitmap texture=null,Size? pixelSize=null){
+    void RenderMaterial(Graphics g,bool acrylic,Bitmap texture=null,Size? pixelSize=null,bool clear=false){
       g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
       g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
       g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
       Size canvas=pixelSize??ClientSize;
-      float sx=canvas.Width/300F, sy=canvas.Height/44F;
-      g.ScaleTransform(sx,sy);
-      var body=new RectangleF(1F,1F,298F,42F);
-      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(249,246,253):Color.FromArgb(46,38,62);
-      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(235,229,246):Color.FromArgb(27,23,38);
-      if(acrylic){
-        top=light?Color.FromArgb(16,255,250,255):Color.FromArgb(20,226,211,255);
-        bottom=light?Color.FromArgb(7,245,231,255):Color.FromArgb(22,22,12,35);
-      }
-      Color outlineTop=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*255/100:115,255,255,255);
-      Color outlineBottom=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*75/100:40,255,255,255);
-      Color track=highContrast?SystemColors.Control:light?Color.FromArgb(70,70,82,98):Color.FromArgb(65,245,247,250);
-      Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(45,55,72):Color.FromArgb(246,249,255);
-      var bar=new RectangleF(110,18.5F,116,7);
+      g.ScaleTransform(canvas.Width/360F,canvas.Height/74F);
+      var body=new RectangleF(1.5F,1.5F,357F,71F);
       bool optical=texture!=null&&!highContrast;
-      if(optical){filled=OverlayInk(texture,bar);track=Color.FromArgb(90,filled);}
-      using(var capsule=Round(body,21F))
-      using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F))
-      using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,outlineTop,outlineBottom,75F))
-      using(var edge=new Pen(rim,Math.Max(0.1F,texture!=null?options.BorderWidth/10F:0.85F))){
-        if(texture!=null){
-          // TextureBrush path fill preserves antialiasing at the boundary,
-          // unlike SetClip followed by DrawImage.
+      bool translucent=(clear||acrylic)&&!highContrast;
+      // Clear mode is compositor alpha, not acrylic and not a screenshot.
+      // Its centre shows the live desktop; stronger rim light creates curvature.
+      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(250,249,253):Color.FromArgb(44,39,54);
+      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(233,230,243):Color.FromArgb(24,22,31);
+      if(translucent){
+        top=light?Color.FromArgb(clear?164:18,250,247,255):Color.FromArgb(clear?143:20,31,26,42);
+        bottom=light?Color.FromArgb(clear?128:8,234,229,245):Color.FromArgb(clear?174:22,24,20,32);
+      }
+      using(var capsule=Round(body,29F))
+      using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F)){
+        if(optical){
           using(var brush=new TextureBrush(texture,System.Drawing.Drawing2D.WrapMode.Clamp)){
-            brush.ScaleTransform(300F/texture.Width,44F/texture.Height);
-            g.FillPath(brush,capsule);
+            brush.ScaleTransform(360F/texture.Width,74F/texture.Height);g.FillPath(brush,capsule);
           }
         }else g.FillPath(material,capsule);
-        if(texture==null||options.BorderWidth>0&&options.BorderOpacity>0)g.DrawPath(edge,capsule);
+        int rimAlpha=optical?options.BorderOpacity*255/100:190;
+        float rimWidth=optical?options.BorderWidth/10F:1.25F;
+        if(highContrast){using(var edge=new Pen(SystemColors.WindowText,1.5F))g.DrawPath(edge,capsule);}
+        else if(rimWidth>0&&rimAlpha>0){
+          using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,Color.FromArgb(rimAlpha,255,255,255),Color.FromArgb(45,255,255,255),120F))
+          using(var edge=new Pen(rim,rimWidth))g.DrawPath(edge,capsule);
+          var inner=new RectangleF(4,4,352,66);
+          using(var path=Round(inner,26F))
+          using(var glint=new System.Drawing.Drawing2D.LinearGradientBrush(inner,Color.FromArgb(58,255,255,255),Color.FromArgb(4,255,255,255),110F))
+          using(var pen=new Pen(glint,0.7F))g.DrawPath(pen,path);
+          // Slim directional reflection, not a thick bevel.
+          using(var sheen=new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(27,3,220,5),Color.FromArgb(175,255,255,255),Color.FromArgb(0,255,255,255),0F))
+          using(var pen=new Pen(sheen,1.0F)){pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;g.DrawLine(pen,30,3.5F,239,3.5F);}
+        }
       }
-      // Sun and text choose contrast against their own sampled area. A thin
-      // opposite-color outline protects small details over textured backgrounds.
-      Color glyphInk=OverlayInk(texture,new RectangleF(13,9,28,26));
-      using(var pen=new Pen(glyphInk,1.5F)){
+      Color glyphInk=OverlayInk(texture,new RectangleF(17,10,24,24));
+      using(var pen=new Pen(glyphInk,1.65F)){
         pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
-        g.DrawEllipse(pen,20,15,14,14);
+        g.DrawEllipse(pen,23,15,12,12);
         for(int i=0;i<8;i++){
           double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
-          g.DrawLine(pen,27+x*10,22+y*10,27+x*13,22+y*13);
+          g.DrawLine(pen,29+x*9,21+y*9,29+x*12,21+y*12);
         }
       }
       using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
       using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center}){
         System.Action<string,Font,RectangleF,StringFormat> drawText=delegate(string text,Font font,RectangleF rect,StringFormat format){
-          Color color=OverlayInk(texture,rect);
-          using(var ink=new SolidBrush(color))
-          {
-            // One unblurred glyph pass at device resolution. Avoid stacked
-            // shadows and outlines that muddy small Chinese text.
-            g.DrawString(text,font,ink,rect,format);
-          }
+          using(var ink=new SolidBrush(OverlayInk(texture,rect)))g.DrawString(text,font,ink,rect,format);
         };
         if(percent<0){
           if(pendingReadback){
-            drawText("已送出亮度調整",labelFont,new RectangleF(50,2,238,20),titleFormat);
-            drawText("等待螢幕回報，尚未確認",labelFont,new RectangleF(50,22,238,20),titleFormat);
-          }else drawText(limited?"已達亮度界限":"亮度已調整",labelFont,new RectangleF(50,7,238,30),titleFormat);
+            drawText("已送出亮度調整",labelFont,new RectangleF(50,9,270,25),titleFormat);
+            drawText("等待螢幕回報，尚未確認",labelFont,new RectangleF(50,34,270,25),titleFormat);
+          }else drawText(limited?"已達亮度界限":"亮度已調整",labelFont,new RectangleF(50,11,270,47),titleFormat);
         }else{
           bool showingTarget=sliderDragging||sliderPending||sliderReleaseQueued;
-          drawText(preview?"亮度預覽":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
-          // The thumb tracks the gesture; the number remains driver readback.
-          drawText(percent+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
-          using(var shape=Round(bar,3.5F))
-          using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
+          drawText(preview?"亮度預覽":"亮度",labelFont,new RectangleF(47,8,120,26),titleFormat);
+          drawText(percent+"%",valueFont,new RectangleF(240,7,68,28),rightFormat);
+          if(!preview){
+            using(var pen=new Pen(OverlayInk(texture,new RectangleF(323,9,23,24)),1.5F)){
+              pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+              g.DrawLine(pen,331,16,341,26);g.DrawLine(pen,331,26,341,16);
+            }
+          }
+          float thickness=options.TrackHeight;
+          var bar=new RectangleF(28,52-thickness/2,304,thickness);
+          Color inkColor=OverlayInk(texture,bar);
+          Color track=highContrast?SystemColors.Control:Color.FromArgb(optical?94:80,inkColor);
+          Color fill=highContrast?SystemColors.Highlight:inkColor;
           float width=bar.Width*Math.Max(0,Math.Min(100,showingTarget?sliderTarget:shownLevel))/100F;
-          if(width>0){
-            var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
-            using(var shape=Round(progress,3.5F))
-            using(var brush=new SolidBrush(filled))g.FillPath(brush,shape);
+          using(var shape=Round(bar,thickness/2))
+          using(var brush=new SolidBrush(track)){
+            g.FillPath(brush,shape);
+            if(width>0){
+              var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
+              Color gl=highContrast?fill:light||fill.ToArgb()==Color.Black.ToArgb()?Color.FromArgb(92,77,129):Color.FromArgb(250,246,255);
+              Color bottomFill=highContrast?fill:light||fill.ToArgb()==Color.Black.ToArgb()?Color.FromArgb(49,36,82):Color.FromArgb(216,200,248);
+              using(var progressShape=Round(progress,thickness/2))
+              using(var gradient=new System.Drawing.Drawing2D.LinearGradientBrush(progress,gl,bottomFill,90F))g.FillPath(gradient,progressShape);
+            }
+            using(var line=new Pen(highContrast?SystemColors.WindowText:Color.FromArgb(65,255,255,255),0.65F))g.DrawPath(line,shape);
           }
           if(SliderAvailable||preview){
             float x=bar.Left+width,y=bar.Top+bar.Height/2;
-            float radius=sliderHover||showingTarget?6F:4.5F;
-            using(var knob=new SolidBrush(filled))g.FillEllipse(knob,x-radius,y-radius,radius*2,radius*2);
+            float r=Math.Max(6.5F,thickness/2+3.1F)+(sliderHover||showingTarget?1.2F:0);
+            var knob=new RectangleF(x-r,y-r,r*2,r*2);
+            if(highContrast){using(var b=new SolidBrush(SystemColors.Highlight))g.FillEllipse(b,knob);}
+            else{
+              using(var gradient=new System.Drawing.Drawing2D.LinearGradientBrush(knob,Color.White,Color.FromArgb(211,196,241),105F))g.FillEllipse(gradient,knob);
+              using(var outline=new Pen(Color.FromArgb(180,255,255,255),0.9F))g.DrawEllipse(outline,knob);
+            }
           }
         }
       }
@@ -2276,15 +2310,17 @@ namespace KeySwitch21 {
     public void PreviewTexture(Bitmap texture,Rectangle area){
       Dismiss();ReadTheme();preview=true;syntheticPreview=true;pendingReadback=false;percent=65;fromLevel=shownLevel=65;
       PrepareBounds(area);
-      opticalReason=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,Bounds,area);
-      if(opticalReason==""){opticalTexture=(Bitmap)texture.Clone();opticalBounds=Bounds;opticalLight=light;}
+      Rectangle region,work;
+      opticalReason=GlassPixelGeometry.TryGet(Handle,out region,out work)?LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,region,work):"physical-geometry-unavailable";
+      if(opticalReason==""){opticalTexture=(Bitmap)texture.Clone();opticalBounds=region;opticalLight=light;}
       else syntheticPreview=false;
       ShowPrepared();
     }
     // A clearly labelled, generated test pattern; does not sample the desktop.
     public void DemoOptics(Rectangle area){
       Dismiss();ReadTheme();PrepareBounds(area);
-      string reason=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,Bounds,area);
+      Rectangle region,work;
+      string reason=GlassPixelGeometry.TryGet(Handle,out region,out work)?LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,region,work):"physical-geometry-unavailable";
       if(reason!=""){Preview(area);return;}
       using(var sample=new Bitmap(Width,Height,PixelFormat.Format32bppArgb)){
         using(var g=Graphics.FromImage(sample)){
@@ -2305,18 +2341,22 @@ namespace KeySwitch21 {
     public void Present(int readback,bool atLimit,Rectangle area){PresentCore(readback,atLimit,area,false,false);}
     public void PresentUnconfirmed(Rectangle area){PresentCore(-1,false,area,false,true);}
     public void Preview(Rectangle area){PresentCore(65,false,area,true,false);}
+    public void PreviewTrackHeight(int height){
+      if(!preview||!Visible)return;
+      options=options.WithTrackHeight(height);presentedAt=motion.ElapsedMilliseconds;RefreshSlider();
+    }
     void PresentCore(int readback,bool atLimit,Rectangle area,bool isPreview,bool isPending){
-      if(syntheticPreview)Dismiss();
+      if(syntheticPreview||isPreview)Dismiss();
       SetAdjustmentHandler(null);
       bool wasVisible=Visible;
       ReadTheme();preview=isPreview;syntheticPreview=false;pendingReadback=isPending;
-      int previous=percent;percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;
+      int previous=percent;percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;if(percent<0)sliderPinned=false;
       fromLevel=wasVisible&&previous>=0&&percent>=0?shownLevel:percent;
       shownLevel=animate?fromLevel:percent;
       // The active monitor work area constrains position even with negative coordinates.
       PrepareBounds(area);
       Rectangle region=Rectangle.Empty,physicalWork=Rectangle.Empty;
-      string blocked=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,Bounds,area);
+      string blocked=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,new Rectangle(0,0,32,24),new Rectangle(0,0,32,24));
       if(blocked==""){
         if(!GlassPixelGeometry.TryGet(Handle,out region,out physicalWork))blocked="physical-geometry-unavailable";
         else blocked=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,region,physicalWork);
@@ -2338,7 +2378,7 @@ namespace KeySwitch21 {
       if(allowed)opticalReason="already-visible";
       ShowPrepared();
     }
-    public void Dismiss(){SetAdjustmentHandler(null);if(timer!=null)timer.Stop();if(MaterialMode=="sampling"){MaterialMode="not-previewed";MaterialReason="cancelled";}Hide();DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
+    public void Dismiss(){sliderPinned=false;SetAdjustmentHandler(null);if(timer!=null)timer.Stop();if(MaterialMode=="sampling"){MaterialMode="not-previewed";MaterialReason="cancelled";}Hide();DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
     protected override void Dispose(bool disposing){
       if(disposing){DisablePixelGlass();ResetOptics();timer.Dispose();ReleaseGlassSurface();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
       base.Dispose(disposing);
@@ -3020,6 +3060,9 @@ namespace KeySwitch21 {
     public static GlassOptions BrightnessGlassOptions=GlassOptions.Default;
     static void HideBrightnessOverlay(){if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed){try{bool wasVisible=brightnessOverlay.Visible;brightnessOverlay.Dismiss();if(wasVisible)DwmFlush();}catch{}}}
     public static void EndBrightnessPreview(){HideBrightnessOverlay();}
+    public static void UpdateBrightnessPreviewTrack(int height){
+      if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed)brightnessOverlay.PreviewTrackHeight(height);
+    }
     public static string BrightnessMaterialMode{get{return brightnessOverlay==null||brightnessOverlay.IsDisposed?"not-previewed":brightnessOverlay.MaterialMode;}}
     public static string BrightnessMaterialReason{get{return brightnessOverlay==null||brightnessOverlay.IsDisposed?"not-previewed":brightnessOverlay.MaterialReason;}}
     public static void DemoBrightnessGlass(GlassOptions options){
@@ -5067,7 +5110,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.16 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.17 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -5114,7 +5157,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.16 Beta'
+    'LAYR 4.1.17 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -5193,20 +5236,21 @@ $sExport.Add_Click({
   finally{$dialog.Dispose()}
 })
 function Get-GlassDialogOptions($mode,$sliders){
-  return [KeySwitch21.GlassOptions]::new(($mode.SelectedIndex -eq 1),$sliders.Refraction.Value,$sliders.Dispersion.Value,$sliders.Blur.Value,$sliders.Band.Value,$sliders.BorderWidth.Value,$sliders.BorderOpacity.Value,$sliders.Shape.Value)
+  return [KeySwitch21.GlassOptions]::new(($mode.SelectedIndex -eq 1),$sliders.Refraction.Value,$sliders.Dispersion.Value,$sliders.Blur.Value,$sliders.Band.Value,$sliders.BorderWidth.Value,$sliders.BorderOpacity.Value,$sliders.Shape.Value,$sliders.TrackHeight.Value)
 }
 function Get-GlassMaterialStatus{
   $mode=switch([KeySwitch21.HotkeyWindow]::BrightnessMaterialMode){
     'sampling'{L '正在處理背景…' 'Sampling background…'}
     'optical-layered'{L '光學折射 · 平滑邊緣' 'Optical refraction · smooth edges'}
     'optical-region'{L '光學折射 · 備援邊緣' 'Optical refraction · fallback edges'}
+    'clear-layered'{L '清透玻璃 · 即時桌面透視' 'Clear glass · live desktop transparency'}
     'acrylic-request'{L 'Windows Acrylic（已接受請求）' 'Windows Acrylic (request accepted)'}
     'translucent-fallback'{L '半透明備援' 'Translucent fallback'}
     'solid-fallback'{L '不透明備援' 'Opaque fallback'}
     default{L '尚未預覽' 'Not previewed'}
   }
   $reason=switch([KeySwitch21.HotkeyWindow]::BrightnessMaterialReason){
-    'native-selected'{L '目前選擇原生材質' 'Native selected'}
+    'native-selected'{L '清透模式，不擷取桌面' 'Clear mode, no screen sampling'}
     'high-contrast'{L '高對比度已開啟' 'High contrast enabled'}
     'transparency-off'{L '系統透明效果已關閉' 'Windows transparency off'}
     'invalid-area'{L '顯示區域超出取樣限制' 'Area outside sampling limits'}
@@ -5227,16 +5271,17 @@ function Get-GlassMaterialStatus{
 function Open-GlassSettings{
   $dialog=New-Object Windows.Forms.Form
   $dialog.Text='LAYR | '+(L '亮度樣式' 'Brightness glass')
-  $dialog.ClientSize=New-Object Drawing.Size(640,520);$dialog.StartPosition='CenterParent'
+  $dialog.ClientSize=New-Object Drawing.Size(640,560);$dialog.StartPosition='CenterParent'
   $dialog.Font=$f.Font;$dialog.BackColor=$baseColor;$dialog.ForeColor=$ink;$dialog.FormBorderStyle='FixedDialog'
   $dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false;$dialog.AutoScaleMode='Dpi';Enable-WindowFit $dialog
   $initial=Get-GlassOptions $script:cfg.BrightnessGlass
   $null=Studio-Label $dialog (L '亮度提示材質' 'Brightness overlay material') 20 14 600 27
-  $mode=Studio-Combo $dialog 20 46 600 @((L 'Windows 原生背景模糊（預設）' 'Windows background Acrylic (default)'),(L '液態玻璃（折射與色散）' 'Liquid glass (refraction and dispersion)'))
+  $mode=Studio-Combo $dialog 20 46 600 @((L '清透玻璃（即時透視，不擷取桌面）' 'Clear glass (live transparency, no capture)'),(L '液態玻璃（折射與色散）' 'Liquid glass (refraction and dispersion)'))
   $mode.SelectedIndex=if($initial.Optical){1}else{0}
-  $null=Studio-Label $dialog (L '折射模式只在提示出現前取樣小區域一次，不儲存、不上傳。預覽不調整亮度；底色單一時折射較不明顯。下方顯示實際材質。' 'Optical mode samples only the overlay area once. Never saved or uploaded. Preview does not change brightness; plain backgrounds refract subtly.') 20 80 600 58
+  $null=Studio-Label $dialog (L '清透模式直接透出桌面；折射模式只在浮窗出現前取樣小區域一次，不儲存、不上傳。預覽不調亮度。' 'Optical mode samples only the overlay area once. Never saved or uploaded. Preview does not change brightness; plain backgrounds refract subtly.') 20 80 600 58
   $sliders=@{};$y=145
   $specs=@(
+    @('TrackHeight',(L '滑軌粗細' 'Track thickness'),4,18,1,'px'),
     @('Refraction',(L '折射' 'Refraction'),0,40,1,'px'),
     @('Dispersion',(L '色散' 'Dispersion'),0,12,1,'px'),
     @('Blur',(L '內部模糊' 'Blur'),0,8,1,'px'),
@@ -5254,21 +5299,23 @@ function Open-GlassSettings{
     $value=Studio-Label $dialog (([double]$slider.Value/[int]$spec[4]).ToString('0.##')+[string]$spec[5]) 548 $y 72 28
     $slider.Tag=@{Label=$value;Divisor=[int]$spec[4];Suffix=[string]$spec[5]}
     $slider.Add_ValueChanged({param($sender,$e);$sender.Tag.Label.Text=(([double]$sender.Value/$sender.Tag.Divisor).ToString('0.##')+$sender.Tag.Suffix)})
-    $slider.Enabled=($mode.SelectedIndex -eq 1);$y+=40
+    $slider.Enabled=($key -eq 'TrackHeight' -or $mode.SelectedIndex -eq 1)
+    if($key -eq 'TrackHeight'){$slider.Add_ValueChanged({param($sender,$e);[KeySwitch21.HotkeyWindow]::UpdateBrightnessPreviewTrack($sender.Value)})}
+    $y+=40
   }
-  $reset=Studio-Button $dialog (L '清透預設' 'Clear preset') 20 438 110 34
+  $reset=Studio-Button $dialog (L '清透預設' 'Clear preset') 20 478 110 34
   $reset.Tag=$sliders;$reset.Add_Click({param($sender,$e);$d=[KeySwitch21.GlassOptions]::Default;foreach($key in $sender.Tag.Keys){$sender.Tag[$key].Value=[int]$d.$key}})
-  $previewButton=Studio-Button $dialog (L '實際背景預覽' 'Live preview') 140 438 148 34
+  $previewButton=Studio-Button $dialog (L '實際背景預覽' 'Live preview') 140 478 148 34
   $previewButton.Tag=@{Mode=$mode;Sliders=$sliders}
   $previewButton.Add_Click({param($sender,$e);[KeySwitch21.HotkeyWindow]::PreviewBrightnessGlass((Get-GlassDialogOptions $sender.Tag.Mode $sender.Tag.Sliders))})
-  $demoButton=Studio-Button $dialog (L '光學材質示範' 'Optical demo') 298 438 146 34
+  $demoButton=Studio-Button $dialog (L '光學材質示範' 'Optical demo') 298 478 146 34
   $demoButton.Tag=@{Mode=$mode;Sliders=$sliders}
   $demoButton.Enabled=($mode.SelectedIndex -eq 1)
   $demoButton.Add_Click({param($sender,$e);[KeySwitch21.HotkeyWindow]::DemoBrightnessGlass((Get-GlassDialogOptions $sender.Tag.Mode $sender.Tag.Sliders))})
-  $mode.Tag=@{Sliders=$sliders;Demo=$demoButton};$mode.Add_SelectedIndexChanged({param($sender,$e);foreach($control in $sender.Tag.Sliders.Values){$control.Enabled=($sender.SelectedIndex -eq 1)};$sender.Tag.Demo.Enabled=($sender.SelectedIndex -eq 1)})
-  $cancel=Studio-Button $dialog (L '取消' 'Cancel') 454 438 76 34
-  $ok=Studio-Button $dialog (L '儲存' 'Save') 540 438 80 34
-  $materialStatus=Studio-Label $dialog (Get-GlassMaterialStatus) 20 481 600 36
+  $mode.Tag=@{Sliders=$sliders;Demo=$demoButton};$mode.Add_SelectedIndexChanged({param($sender,$e);foreach($key in $sender.Tag.Sliders.Keys){$sender.Tag.Sliders[$key].Enabled=($key -eq 'TrackHeight' -or $sender.SelectedIndex -eq 1)};$sender.Tag.Demo.Enabled=($sender.SelectedIndex -eq 1)})
+  $cancel=Studio-Button $dialog (L '取消' 'Cancel') 454 478 76 34
+  $ok=Studio-Button $dialog (L '儲存' 'Save') 540 478 80 34
+  $materialStatus=Studio-Label $dialog (Get-GlassMaterialStatus) 20 521 600 36
   $materialTimer=New-Object Windows.Forms.Timer;$materialTimer.Interval=150;$materialTimer.Tag=$materialStatus
   $materialTimer.Add_Tick({param($sender,$e);$value=Get-GlassMaterialStatus;if($sender.Tag.Text -ne $value){$sender.Tag.Text=$value}})
   $materialTimer.Start()
@@ -5297,7 +5344,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.16'){
+    if($latest -gt [version]'4.1.17'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
