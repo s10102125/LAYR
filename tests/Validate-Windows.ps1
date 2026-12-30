@@ -760,7 +760,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $quickStart=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false}
       $plainFallback=New-QuickPlan $quickStart 'Shortcut' 112 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
       if(!$plainFallback.AdvancedEnabled -or $plainFallback.AdvancedRules.Count -ne 1 -or $plainFallback.AdvancedRules[0].Key -ne 112 -or $plainFallback.FunctionRows.Count -ne 0 -or $plainFallback.ShortcutRules.Count -ne 2){throw 'Plain F1 fallback modified Fn or screenshot rules'}
-      $overlay=New-Object KeySwitch21.BrightnessOverlay
+      $overlay=New-Object KeySwitch21.BrightnessOverlay -ArgumentList $false
       try{
         $area=New-Object Drawing.Rectangle(0,0,800,600)
         $overlay.Present(57,$false,$area)
@@ -774,11 +774,30 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
           $overlay.DrawToBitmap($glass,(New-Object Drawing.Rectangle(0,0,$overlay.Width,$overlay.Height)))
           if($glass.GetPixel([int]($glass.Width/2),12).ToArgb() -eq $glass.GetPixel([int]($glass.Width/2),[int]($glass.Height-12)).ToArgb() -and ![Windows.Forms.SystemInformation]::HighContrast){throw 'Glass brightness material did not render'}
         }finally{$glass.Dispose()}
+        foreach($bits in 0..15){
+          $prefer=($bits -band 1) -ne 0;$transparency=($bits -band 2) -ne 0;$contrast=($bits -band 4) -ne 0;$composition=($bits -band 8) -ne 0
+          if([KeySwitch21.BrightnessOverlay]::NativeBackdropAllowed($prefer,$transparency,$contrast,$composition) -ne ($bits -eq 11)){throw 'Native backdrop policy regression'}
+        }
+        $material=$overlay.RenderPreview($true);$solid=$overlay.RenderPreview($false)
+        try{
+          $x=[int]($material.Width*0.52);$y=[int]($material.Height*0.53)
+          if($material.GetPixel($x,$y).A -ge 90 -or $solid.GetPixel($x,$y).A -ne 255){throw 'Native Acrylic alpha surface opaque or fallback not opaque'}
+        }finally{$material.Dispose();$solid.Dispose()}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
         $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
         Write-Host 'Glass brightness capsule, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
       }finally{$overlay.Dispose()}
+      $nativeGlass=New-Object KeySwitch21.BrightnessOverlay
+      try{
+        $nativeGlass.Present(42,$false,$area)
+        $nativeGlass.Refresh()
+        if(!$nativeGlass.Visible -or $nativeGlass.CurrentPercent -ne 42){throw 'Native glass/fallback presentation failed'}
+        if($nativeGlass.NativeBackdropConfigured -and $nativeGlass.Opacity -ne 1){throw 'Native Acrylic must stay non-layered'}
+        Write-Host ('Native DWM Acrylic request configured: '+$nativeGlass.NativeBackdropConfigured+' (actual composition/blur not visually verified)')
+        $nativeGlass.Dismiss();if($nativeGlass.Visible){throw 'Native glass immediate dismissal failed'}
+      }finally{$nativeGlass.Dispose()}
+      Write-Host '16-case Acrylic policy, alpha material, native attempt and fallback passed.'
       $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
       if(!$quickBrowser.ShortcutsEnabled -or $quickBrowser.ShortcutRules.Count -ne 3 -or !($quickBrowser.ShortcutRules | Where-Object {$_.Key -eq 172 -and $_.Action -eq 'BrightnessDown'})){throw 'BrowserHome quick plan failed or lost Insert pair'}
       $quickBrowserApp=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'

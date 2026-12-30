@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.7 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.8 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.7 Beta' 500 29 126 26
+$ver=Label '4.1.8 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1359,8 +1359,8 @@ namespace KeySwitch21 {
       owner=null;tray=null;
     }
   }
-  // Liquid-glass-inspired, translucent brightness OSD. No desktop capture,
-  // private shell APIs, keyboard hooks, or guessed brightness readback.
+  // Windows desktop acrylic when available, with translucent glass fallback.
+  // No desktop capture, private shell APIs, or guessed brightness readback.
   public sealed class BrightnessOverlay : Form {
     const int HoldMs=1800,EnterMs=150,ExitMs=180,SlideMs=180;
     readonly System.Windows.Forms.Timer timer;
@@ -1369,10 +1369,63 @@ namespace KeySwitch21 {
     long presentedAt,transitionAt;
     float fromLevel,shownLevel;
     int percent=-1;
-    bool limited,light,highContrast,animate;
+    bool limited,light,highContrast,animate,transparency,nativeBackdrop;
+    readonly bool preferNativeBackdrop;
+    NativeGlassSurface glassSurface;
+    [StructLayout(LayoutKind.Sequential)] struct GlassMargins {public int Left,Right,Top,Bottom;}
+    [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd,ref GlassMargins margins);
+    const int DWMWA_USE_IMMERSIVE_DARK_MODE=20,DWMWA_SYSTEMBACKDROP_TYPE=38;
+    const int DWMSBT_NONE=1,DWMSBT_TRANSIENTWINDOW=3;
+    [StructLayout(LayoutKind.Sequential)] struct BitmapInfo {
+      public uint Size;public int Width,Height;public ushort Planes,BitCount;
+      public uint Compression,SizeImage;public int XPels,YPels;public uint ClrUsed,ClrImportant;
+    }
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr hdc,ref BitmapInfo info,uint usage,out IntPtr bits,IntPtr section,uint offset);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst,int x,int y,int w,int h,IntPtr src,int sx,int sy,uint operation);
+    // A premultiplied alpha DIB keeps the compositor's backdrop visible. Drawing
+    // an opaque WinForms background would otherwise hide Acrylic completely.
+    sealed class NativeGlassSurface : IDisposable {
+      IntPtr dc,dib,previous;
+      internal readonly int Width,Height;
+      internal Bitmap Bitmap;
+      internal NativeGlassSurface(int width,int height){
+        Width=width;Height=height;
+        try{
+          dc=CreateCompatibleDC(IntPtr.Zero);
+          if(dc==IntPtr.Zero)throw new InvalidOperationException("Glass DC unavailable");
+          var info=new BitmapInfo{Size=40,Width=width,Height=-height,Planes=1,BitCount=32};
+          IntPtr bits;dib=CreateDIBSection(dc,ref info,0,out bits,IntPtr.Zero,0);
+          if(dib==IntPtr.Zero||bits==IntPtr.Zero)throw new InvalidOperationException("Glass DIB unavailable");
+          previous=SelectObject(dc,dib);
+          if(previous==IntPtr.Zero||previous==new IntPtr(-1))throw new InvalidOperationException("Glass DIB not selected");
+          Bitmap=new Bitmap(width,height,width*4,PixelFormat.Format32bppPArgb,bits);
+        }catch{Dispose();throw;}
+      }
+      internal bool CopyTo(Graphics target){
+        IntPtr hdc=target.GetHdc();
+        try{return BitBlt(hdc,0,0,Width,Height,dc,0,0,0x00CC0020);}
+        finally{target.ReleaseHdc(hdc);}
+      }
+      public void Dispose(){
+        if(Bitmap!=null){Bitmap.Dispose();Bitmap=null;}
+        if(dc!=IntPtr.Zero&&previous!=IntPtr.Zero&&previous!=new IntPtr(-1))SelectObject(dc,previous);
+        if(dib!=IntPtr.Zero){DeleteObject(dib);dib=IntPtr.Zero;}
+        if(dc!=IntPtr.Zero){DeleteDC(dc);dc=IntPtr.Zero;}
+      }
+    }
     Region glassRegion;
     public int CurrentPercent {get{return percent;}}
-    public BrightnessOverlay(){
+    public bool NativeBackdropConfigured {get{return nativeBackdrop;}}
+    public BrightnessOverlay():this(true){}
+    public BrightnessOverlay(bool preferNative){
+      preferNativeBackdrop=preferNative;
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
       ClientSize=new Size(336,76);BackColor=Color.FromArgb(31,33,38);
@@ -1384,7 +1437,14 @@ namespace KeySwitch21 {
     }
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80|0x20;return p;}}
-    protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}base.WndProc(ref m);}
+    protected override void WndProc(ref Message m){
+      if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}
+      base.WndProc(ref m);
+      if((m.Msg==0x031E||m.Msg==0x001A||m.Msg==0x031A)&&Visible&&!IsDisposed&&timer!=null){
+        // Reapply on DWM composition, system setting and theme changes.
+        ReadTheme();ConfigureBackdrop();Invalidate();
+      }
+    }
     static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF rect,float radius){
       var path=new System.Drawing.Drawing2D.GraphicsPath();
       float d=Math.Min(radius*2,Math.Min(rect.Width,rect.Height));
@@ -1402,14 +1462,53 @@ namespace KeySwitch21 {
         Region=next;glassRegion=next;if(previous!=null)previous.Dispose();
       }
     }
-    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SetGlassRegion();}
+    protected override void OnSizeChanged(EventArgs e){
+      base.OnSizeChanged(e);SetGlassRegion();ReleaseGlassSurface();
+    }
+    void ReleaseGlassSurface(){if(glassSurface!=null){glassSurface.Dispose();glassSurface=null;}}
+    public static bool NativeBackdropAllowed(bool prefer,bool transparencyEnabled,bool highContrastEnabled,bool composed){
+      return prefer&&transparencyEnabled&&!highContrastEnabled&&composed;
+    }
+    void DisableBackdrop(){
+      nativeBackdrop=false;ReleaseGlassSurface();
+      try{
+        if(IsHandleCreated){
+          int none=DWMSBT_NONE;var margins=new GlassMargins();
+          DwmSetWindowAttribute(Handle,DWMWA_SYSTEMBACKDROP_TYPE,ref none,4);
+          DwmExtendFrameIntoClientArea(Handle,ref margins);
+        }
+      }catch{}
+      DoubleBuffered=true;
+    }
+    void ConfigureBackdrop(){
+      bool composed=false;
+      try{if(DwmIsCompositionEnabled(out composed)!=0)composed=false;}catch{composed=false;}
+      if(!NativeBackdropAllowed(preferNativeBackdrop,transparency,highContrast,composed)){
+        if(nativeBackdrop)DisableBackdrop();return;
+      }
+      try{
+        // DWM Acrylic cannot coexist with WS_EX_LAYERED/whole-window opacity.
+        Opacity=1;AllowTransparency=false;DoubleBuffered=false;
+        int dark=light?0:1,type=DWMSBT_TRANSIENTWINDOW,actual;
+        var margins=new GlassMargins{Left=-1,Right=-1,Top=-1,Bottom=-1};
+        DwmSetWindowAttribute(Handle,DWMWA_USE_IMMERSIVE_DARK_MODE,ref dark,4);
+        if(DwmExtendFrameIntoClientArea(Handle,ref margins)!=0||
+          DwmSetWindowAttribute(Handle,DWMWA_SYSTEMBACKDROP_TYPE,ref type,4)!=0||
+          DwmGetWindowAttribute(Handle,DWMWA_SYSTEMBACKDROP_TYPE,out actual,4)!=0||actual!=DWMSBT_TRANSIENTWINDOW){
+          DisableBackdrop();return;
+        }
+        nativeBackdrop=true;
+      }catch{DisableBackdrop();}
+    }
     void ReadTheme(){
       highContrast=SystemInformation.HighContrast;
       animate=!highContrast&&SystemInformation.IsMenuAnimationEnabled;
-      light=false;
+      light=false;transparency=true;
       try{
         object v=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",0);
         light=v is int&&(int)v!=0;
+        object t=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1);
+        transparency=!(t is int)||(int)t!=0;
       }catch{}
       BackColor=highContrast?SystemColors.Window:light?Color.FromArgb(238,242,247):Color.FromArgb(31,33,38);
       ForeColor=highContrast?SystemColors.WindowText:light?Color.FromArgb(21,30,42):Color.FromArgb(249,250,252);
@@ -1424,18 +1523,43 @@ namespace KeySwitch21 {
     void Advance(){
       long now=motion.ElapsedMilliseconds,age=now-presentedAt;
       if(age>=HoldMs+ExitMs){Dismiss();return;}
+      float previousLevel=shownLevel;
       if(percent>=0)shownLevel=animate?ProgressAt(fromLevel,percent,now-transitionAt):percent;
-      double target=highContrast?1:GlassOpacity(light);
-      if(animate){
+      double target=highContrast||!transparency||nativeBackdrop?1:GlassOpacity(light);
+      // Native Acrylic needs a non-layered HWND; never animate its form opacity.
+      if(animate&&transparency&&!nativeBackdrop){
         double alpha=age<EnterMs?0.80+(target-0.80)*Ease(age/(float)EnterMs):target;
         if(age>=HoldMs)alpha=Math.Max(0.05,target*(1-(age-HoldMs)/(double)ExitMs));
         if(Math.Abs(Opacity-alpha)>0.01)Opacity=alpha;
       }else if(Math.Abs(Opacity-target)>0.01)Opacity=target;
-      Invalidate();
+      if(Math.Abs(previousLevel-shownLevel)>0.01F)Invalidate();
+    }
+    protected override void OnPaintBackground(PaintEventArgs e){
+      if(!nativeBackdrop)base.OnPaintBackground(e);
     }
     protected override void OnPaint(PaintEventArgs e){
       base.OnPaint(e);
-      Graphics g=e.Graphics;
+      if(nativeBackdrop){
+        try{
+          if(glassSurface==null)glassSurface=new NativeGlassSurface(ClientSize.Width,ClientSize.Height);
+          using(var g=Graphics.FromImage(glassSurface.Bitmap)){
+            g.Clear(Color.Transparent);
+            RenderMaterial(g,true);
+          }
+          if(glassSurface.CopyTo(e.Graphics))return;
+        }catch{}
+        DisableBackdrop();
+      }
+      RenderMaterial(e.Graphics,false);
+    }
+    // Test/render helper: only generates artwork; no background is captured.
+    public Bitmap RenderPreview(bool acrylic){
+      var bitmap=new Bitmap(ClientSize.Width,ClientSize.Height,PixelFormat.Format32bppPArgb);
+      try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,acrylic);}return bitmap;}
+      catch{bitmap.Dispose();throw;}
+    }
+    void RenderMaterial(Graphics g,bool acrylic){
+      g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
       g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
       float sx=ClientSize.Width/336F, sy=ClientSize.Height/76F;
@@ -1443,6 +1567,11 @@ namespace KeySwitch21 {
       var body=new RectangleF(0.9F,0.9F,334.2F,74.2F);
       Color top=highContrast?SystemColors.Window:light?Color.FromArgb(252,254,255):Color.FromArgb(66,70,79);
       Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(222,228,236):Color.FromArgb(24,27,34);
+      if(acrylic){
+        // Real blur belongs to DWM. Preserve alpha in our surface to expose it.
+        top=light?Color.FromArgb(26,255,255,255):Color.FromArgb(34,218,232,255);
+        bottom=light?Color.FromArgb(9,234,244,255):Color.FromArgb(36,5,10,20);
+      }
       Color outline=highContrast?SystemColors.WindowText:light?Color.FromArgb(170,255,255,255):Color.FromArgb(125,236,243,255);
       Color track=highContrast?SystemColors.Control:light?Color.FromArgb(190,199,211):Color.FromArgb(83,89,100);
       Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(42,58,78):Color.FromArgb(242,247,255);
@@ -1463,8 +1592,8 @@ namespace KeySwitch21 {
       var iconRect=new RectangleF(15,13,50,50);
       using(var iconShape=Round(iconRect,25))
       using(var iconBg=new System.Drawing.Drawing2D.LinearGradientBrush(iconRect,
-        highContrast?SystemColors.Control:light?Color.FromArgb(242,246,251):Color.FromArgb(109,117,131),
-        highContrast?SystemColors.Control:light?Color.FromArgb(213,222,233):Color.FromArgb(58,63,74),90F))
+        highContrast?SystemColors.Control:acrylic?Color.FromArgb(80,255,255,255):light?Color.FromArgb(242,246,251):Color.FromArgb(109,117,131),
+        highContrast?SystemColors.Control:acrylic?Color.FromArgb(35,255,255,255):light?Color.FromArgb(213,222,233):Color.FromArgb(58,63,74),90F))
       using(var iconEdge=new Pen(highContrast?SystemColors.WindowText:outline,1F)){
         g.FillPath(iconBg,iconShape);g.DrawPath(iconEdge,iconShape);
       }
@@ -1508,12 +1637,13 @@ namespace KeySwitch21 {
       presentedAt=transitionAt=motion.ElapsedMilliseconds;
       // The active monitor work area constrains position even with negative coordinates.
       Location=new Point(Math.Max(area.Left,area.Left+(area.Width-Width)/2),Math.Max(area.Top,area.Bottom-Height-36));
-      Opacity=highContrast?1:wasVisible||!animate?GlassOpacity(light):0.80;
+      ConfigureBackdrop();
+      Opacity=nativeBackdrop||highContrast||!transparency?1:wasVisible||!animate?GlassOpacity(light):0.80;
       Invalidate();if(!wasVisible)Show();timer.Stop();timer.Start();
     }
-    public void Dismiss(){timer.Stop();Hide();}
+    public void Dismiss(){timer.Stop();Hide();ReleaseGlassSurface();}
     protected override void Dispose(bool disposing){
-      if(disposing){timer.Dispose();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
+      if(disposing){timer.Dispose();ReleaseGlassSurface();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
       base.Dispose(disposing);
     }
   }
@@ -4071,7 +4201,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.7 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.8 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4118,7 +4248,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.7 Beta'
+    'LAYR 4.1.8 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -4208,7 +4338,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.7'){
+    if($latest -gt [version]'4.1.8'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
