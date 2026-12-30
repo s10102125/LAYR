@@ -135,6 +135,31 @@ function Resolve-SetupPair($devices,$settings){
   elseif($a -and $b){$state='Ready'}
   [pscustomobject]@{Internal=$internal;External=$external;InternalId=$a;ExternalId=$b;State=$state}
 }
+function Remember-ShortcutPause($settings){
+  if(!$settings.ShortcutsEnabled -and !$settings.FunctionRowsEnabled -and !$settings.AdvancedEnabled -and !$settings.AutoProfile){return}
+  $record=[pscustomobject]@{ProfileId=[string]$settings.ActiveProfile;ShortcutsEnabled=[bool]$settings.ShortcutsEnabled;FunctionRowsEnabled=[bool]$settings.FunctionRowsEnabled;AdvancedEnabled=[bool]$settings.AdvancedEnabled;AutoProfile=[bool]$settings.AutoProfile}
+  $settings | Add-Member -NotePropertyName ShortcutResume -NotePropertyValue $record -Force
+}
+function Get-ShortcutResumePlan($settings,[bool]$paused){
+  $keys=@('ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled','AutoProfile')
+  $out=[ordered]@{NeedsConsent=$false;HasRules=$false;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;AutoProfile=$false}
+  $counts=@{ShortcutsEnabled=@($settings.ShortcutRules | Where-Object {$_}).Count;FunctionRowsEnabled=@($settings.FunctionRows | Where-Object {$_}).Count;AdvancedEnabled=@($settings.AdvancedRules | Where-Object {$_}).Count}
+  $saved=$settings.ShortcutResume
+  $current=([bool]$settings.ShortcutsEnabled -or [bool]$settings.FunctionRowsEnabled -or [bool]$settings.AdvancedEnabled -or [bool]$settings.AutoProfile)
+  $exact=$paused -and $saved -and [string]$saved.ProfileId -eq [string]$settings.ActiveProfile -and @($keys | Where-Object {$saved.$_ -isnot [bool]}).Count -eq 0
+  foreach($key in $keys){
+    $has=if($key -eq 'AutoProfile'){@($settings.Profiles | Where-Object {$_.DeviceId}).Count -gt 0}else{$counts[$key] -gt 0}
+    if(!$has){continue}
+    $out.HasRules=$true
+    $out[$key]=if($exact){[bool]$saved.$key}elseif($current){[bool]$settings.$key}else{$key -ne 'AutoProfile'}
+  }
+  # Legacy pause or safety-restored imports never silently enable all saved rules.
+  if($out.HasRules -and !$out.ShortcutsEnabled -and !$out.FunctionRowsEnabled -and !$out.AdvancedEnabled -and !$out.AutoProfile){
+    foreach($key in @('ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled')){$out[$key]=$counts[$key] -gt 0}
+    $out.NeedsConsent=$true
+  }else{$out.NeedsConsent=(!$exact -and !$current -and $out.HasRules)}
+  [pscustomobject]$out
+}
 function Home-ShortcutState([bool]$available,[bool]$editing,[int]$wanted,[bool]$failed,[bool]$english){
   if(!$available){if($english){return 'Unavailable'};return '模組不可用'}
   if($wanted -eq -2){if($english){return 'Emergency paused'};return '緊急暫停'}
@@ -395,6 +420,7 @@ foreach($property in (@{ExternalKind='';AutoShield=$false;AutoShieldInternal='';
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
 if(Test-Path -LiteralPath $fnPause){
+  Remember-ShortcutPause $script:cfg
   $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
 }
 $script:armed=$false
@@ -438,7 +464,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.14 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.15 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -492,7 +518,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.14 Beta' 500 29 126 26
+$ver=Label '4.1.15 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -515,7 +541,11 @@ $homeInternal=Home-Label '尚未辨識' 135 132 448 25;$homeInternal.AutoEllipsi
 $null=Home-Label '外接鍵盤' 18 166 113 25
 $homeExternal=Home-Label '尚未辨識' 135 166 448 25;$homeExternal.AutoEllipsis=$true
 $null=Home-Label '快捷鍵' 18 194 113 25
-$homeShortcut=Home-Label '正在確認…' 135 194 448 25;$homeShortcut.AutoEllipsis=$true
+$homeShortcut=Home-Label '正在確認…' 135 194 300 25;$homeShortcut.AutoEllipsis=$true
+$bResumeShot=Button '恢復快捷鍵' 445 189 140 29
+$homeCard.Controls.Add($bResumeShot);$bResumeShot.Enabled=$false
+Name-Control $bResumeShot '恢復快捷鍵' 'Restore shortcuts'
+$bResumeShot.AccessibleDescription='重新檢查快捷鍵與指定鍵盤連線，不會啟用內建鍵盤屏蔽。'
 Name-Control $homeShortcut '即時快捷鍵狀態' 'Live shortcut status'
 $nextStep=Label '請稍候，正在準備。' 24 327 602 46
 Name-Control $nextStep '下一步操作' 'Next step'
@@ -561,7 +591,7 @@ Name-Control $ex '外接鍵盤裝置' 'External keyboard device'
 Name-Control $status '鍵盤切換狀態' 'Keyboard switching status'
 Name-Control $scanProgress '裝置掃描進度' 'Device scan progress'
 $bStop.AccessibleDescription='解除內建鍵盤屏蔽並暫停所有快捷鍵，規則仍保留。'
-$i=0;foreach($ctl in @($bArm,$bPauseShield,$bStop,$bStudio,$bOptions)){$ctl.TabIndex=$i;$i++}
+$i=0;foreach($ctl in @($bResumeShot,$bArm,$bPauseShield,$bStop,$bStudio,$bOptions)){$ctl.TabIndex=$i;$i++}
 $i=0;foreach($ctl in @($bIdentify,$bBase,$in,$bScan,$ex,$startup,$autoShield,$bShot,$bFn,$bGuide,$bHide,$bOptionsClose)){$ctl.TabIndex=$i;$i++}
 # No default button is permitted to arm a filter by pressing Enter in another field.
 $f.AcceptButton=$null
@@ -585,6 +615,7 @@ $mStudio=$menu.Items.Add('Keyboard Studio')
 $mProfiles=$menu.Items.Add('切換設定檔')
 $mFn=$menu.Items.Add('功能列設定')
 $mFnOff=$menu.Items.Add('暫停功能列反轉')
+$mShotResume=$menu.Items.Add('恢復快捷鍵')
 $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
 $mShieldOnly=$menu.Items.Add('只暫停輸入屏蔽（保留快捷鍵）')
 $mStop=$menu.Items.Add('緊急恢復／一鍵暫停全部')
@@ -669,6 +700,8 @@ function Refresh-ShieldUi{
     if($homeShortcut){
       $shortcut=Home-ShortcutState ([bool]$script:shotHelper) ([bool]$script:shortcutEditing) ([int]$script:shotWanted) ([bool]$script:shotActivationFailed) $english
       if($homeShortcut.Text -ne $shortcut){$homeShortcut.Text=$shortcut}
+      if($bResumeShot){$bResumeShot.Enabled=([bool]$script:shotHelper -and !$script:shortcutEditing -and !$script:closing)}
+      if($mShotResume){$mShotResume.Enabled=([bool]$script:shotHelper -and !$script:shortcutEditing -and !$script:closing)}
     }
     # If a shortcut dialog left a stale status, never present it as shield
     # confirmation. The distinct live shortcut row above remains authoritative.
@@ -747,7 +780,7 @@ $scanTimer.Add_Tick({
 })
 $scanTimer.Start()
 
-function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile};Save-Json $config $script:cfg}
+function Save-Config{if(!(Test-Path -LiteralPath $fnPause) -and $script:cfg.PSObject.Properties['ShortcutResume']){$script:cfg.ShortcutResume=$null};if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile};Save-Json $config $script:cfg}
 
 # Screenshot module: capture only on an explicitly registered hotkey or test click.
 # Full desktop is copied or saved locally only in response to the configured shortcut.
@@ -1442,6 +1475,22 @@ namespace KeySwitch21 {
     public static bool SameCapture(Rectangle original,Rectangle current,Rectangle work){
       return original.Equals(current)&&current.Width>=32&&current.Height>=24&&current.Width<=840&&current.Height<=240&&work.Contains(current);
     }
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out PhysicalPoint point);
+    [StructLayout(LayoutKind.Sequential)] struct PhysicalPoint {public int X,Y;}
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(PhysicalPoint point,uint flags);
+    public static Rectangle CursorWorkArea(){
+      IntPtr previous=IntPtr.Zero;
+      try{
+        previous=EnterPhysical();if(previous==IntPtr.Zero)return Rectangle.Empty;
+        PhysicalPoint point;if(!GetCursorPos(out point))return Rectangle.Empty;
+        IntPtr monitor=MonitorFromPoint(point,2);var info=new MonitorInfo{Size=Marshal.SizeOf(typeof(MonitorInfo))};
+        return monitor!=IntPtr.Zero&&GetMonitorInfo(monitor,ref info)?Rect(info.Work):Rectangle.Empty;
+      }catch{return Rectangle.Empty;}finally{if(previous!=IntPtr.Zero)Restore(previous);}
+    }
+    public static Size CapsulePixels(uint dpi){
+      double scale=Math.Max(96,Math.Min(480,(double)dpi))/96.0;
+      return new Size((int)Math.Round(336*scale),(int)Math.Round(52*scale));
+    }
     public static Point OverlayLocation(Rectangle area,Size size){
       // Extra clearance over modern floating taskbars/docks.
       int gap=Math.Min(80,Math.Max(0,area.Height-size.Height));
@@ -1587,10 +1636,11 @@ namespace KeySwitch21 {
   public sealed class BrightnessOverlay : Form {
     const int HoldMs=3200,EnterMs=150,ExitMs=180,SlideMs=180;
     Func<int,bool> sliderRequest;
-    bool sliderDragging,sliderHover,sliderPending;
-    int sliderTarget;
+    bool sliderDragging,sliderHover,sliderPending,sliderReleaseQueued;
+    int sliderTarget,sliderLastSubmitted=-1;
     long sliderSentAt;
-    public bool SliderAvailable {get{return sliderRequest!=null&&!preview&&!syntheticPreview&&percent>=0&&!sliderPending;}}
+    const int SliderIntervalMs=90;
+    public bool SliderAvailable {get{return sliderRequest!=null&&!preview&&!syntheticPreview&&percent>=0;}}
     public bool SliderDragging {get{return sliderDragging;}}
     public bool SliderPending {get{return sliderPending;}}
     public static bool SliderHitTest(Point point,Size size){
@@ -1600,14 +1650,14 @@ namespace KeySwitch21 {
     }
     public static int SliderTargetAt(int x,int width){
       if(width<=0)return 5;
-      return Math.Max(5,Math.Min(100,(int)Math.Round((x*300.0/width-112)*100/112,MidpointRounding.AwayFromZero)));
+      return Math.Max(5,Math.Min(100,(int)Math.Round((x*300.0/width-110)*100/116,MidpointRounding.AwayFromZero)));
     }
     void RefreshSlider(){
       if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();UpdateMaterialStatus();}
       Invalidate();
     }
     void ResetSlider(){
-      sliderDragging=false;sliderHover=false;sliderPending=false;
+      sliderDragging=false;sliderHover=false;sliderPending=false;sliderReleaseQueued=false;sliderLastSubmitted=-1;
       if(Capture)Capture=false;
     }
     public void SetAdjustmentHandler(Func<int,bool> handler){
@@ -1624,34 +1674,44 @@ namespace KeySwitch21 {
         if(next!=style)SetGlassStyle(Handle,EXSTYLE,next);
       }catch{}
     }
+    void SendLatestSlider(long now){
+      if(!SliderAvailable||sliderPending||(!sliderDragging&&!sliderReleaseQueued))return;
+      if(sliderTarget==sliderLastSubmitted){sliderReleaseQueued=false;return;}
+      if(sliderLastSubmitted>=0&&now-sliderSentAt<SliderIntervalMs)return;
+      bool accepted=false;
+      try{accepted=sliderRequest(sliderTarget);}catch{}
+      if(accepted){sliderPending=true;sliderSentAt=now;sliderLastSubmitted=sliderTarget;sliderReleaseQueued=false;}
+      else{sliderDragging=false;sliderReleaseQueued=false;Capture=false;}
+    }
+    public void CompleteSliderReadback(int confirmed){
+      if(!sliderPending||confirmed<0||confirmed>100)return;
+      percent=confirmed;shownLevel=fromLevel=confirmed;sliderPending=false;presentedAt=transitionAt=motion.ElapsedMilliseconds;
+      // Keep the newest position, never enqueue all intermediate mouse moves.
+      SendLatestSlider(presentedAt);RefreshSlider();
+    }
     protected override void OnMouseDown(MouseEventArgs e){
       base.OnMouseDown(e);
       if(e.Button!=MouseButtons.Left||!SliderAvailable||!SliderHitTest(e.Location,ClientSize))return;
-      sliderDragging=true;sliderTarget=SliderTargetAt(e.X,ClientSize.Width);
-      Capture=true;presentedAt=motion.ElapsedMilliseconds;RefreshSlider();
+      if(!sliderPending)sliderLastSubmitted=-1;
+      sliderDragging=true;sliderReleaseQueued=false;sliderTarget=SliderTargetAt(e.X,ClientSize.Width);
+      Capture=true;presentedAt=motion.ElapsedMilliseconds;SendLatestSlider(presentedAt);RefreshSlider();
     }
     protected override void OnMouseMove(MouseEventArgs e){
       base.OnMouseMove(e);
       if(!sliderDragging)return;
-      sliderTarget=SliderTargetAt(e.X,ClientSize.Width);RefreshSlider();
+      sliderTarget=SliderTargetAt(e.X,ClientSize.Width);SendLatestSlider(motion.ElapsedMilliseconds);RefreshSlider();
     }
     protected override void OnMouseUp(MouseEventArgs e){
       base.OnMouseUp(e);
       if(!sliderDragging||e.Button!=MouseButtons.Left)return;
       sliderTarget=SliderTargetAt(e.X,ClientSize.Width);
-      sliderDragging=false;Capture=false;
+      sliderDragging=false;Capture=false;sliderReleaseQueued=sliderTarget!=sliderLastSubmitted;
       presentedAt=motion.ElapsedMilliseconds;
-      // One explicit write per completed gesture; the label remains a target
-      // until the same physical endpoint returns a fresh reading.
-      var request=sliderRequest;
-      bool accepted=false;
-      try{if(SliderAvailable&&request!=null)accepted=request(sliderTarget);}catch{}
-      if(accepted){sliderPending=true;sliderSentAt=motion.ElapsedMilliseconds;UpdateSliderStyle();}
-      RefreshSlider();
+      SendLatestSlider(presentedAt);RefreshSlider();
     }
     protected override void OnMouseCaptureChanged(EventArgs e){
       base.OnMouseCaptureChanged(e);
-      if(sliderDragging&&!Capture){sliderDragging=false;presentedAt=motion.ElapsedMilliseconds;RefreshSlider();}
+      if(sliderDragging&&!Capture){sliderDragging=false;sliderReleaseQueued=false;presentedAt=motion.ElapsedMilliseconds;RefreshSlider();}
     }
     readonly System.Windows.Forms.Timer timer;
     readonly Font labelFont,valueFont;
@@ -1661,6 +1721,8 @@ namespace KeySwitch21 {
     int percent=-1;
     bool limited,light,highContrast,animate,transparency,nativeBackdrop;
     readonly bool preferNativeBackdrop;
+    bool physicalLayout;
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     NativeGlassSurface glassSurface;
     GlassOptions options=GlassOptions.Default;
     Bitmap opticalTexture;
@@ -1692,9 +1754,18 @@ namespace KeySwitch21 {
     }
     void PrepareBounds(Rectangle area){
       // Creating the HWND first prevents capturing pre-autoscale dimensions.
-      var hwnd=Handle;PerformLayout();
-      Location=GlassPixelGeometry.OverlayLocation(area,Size);
-      PerformLayout();
+      var hwnd=Handle;IntPtr previous=IntPtr.Zero;
+      try{
+        if(physicalLayout)previous=GlassPixelGeometry.EnterPhysical();
+        if(previous!=IntPtr.Zero){
+          // Place on the destination monitor before reading its DPI. Use
+          // a fixed DIP design and a true device-pixel render surface.
+          Location=GlassPixelGeometry.OverlayLocation(area,Size);
+          uint dpi=GetDpiForWindow(hwnd);
+          ClientSize=GlassPixelGeometry.CapsulePixels(dpi);
+        }
+        PerformLayout();Location=GlassPixelGeometry.OverlayLocation(area,Size);PerformLayout();
+      }finally{if(previous!=IntPtr.Zero)GlassPixelGeometry.Restore(previous);}
     }
     public bool OpticalTextureActive {get{return opticalTexture!=null;}}
     public bool PixelGlassActive {get{return pixelGlass;}}
@@ -1769,19 +1840,23 @@ namespace KeySwitch21 {
     }
     bool PaintPixelGlass(byte alpha){
       if(!pixelGlass||opticalTexture==null)return false;
+      IntPtr previous=IntPtr.Zero;
       try{
-        if(glassSurface==null||glassSurface.Width!=ClientSize.Width||glassSurface.Height!=ClientSize.Height){
-          ReleaseGlassSurface();glassSurface=new NativeGlassSurface(ClientSize.Width,ClientSize.Height);
+        Rectangle bounds,work;
+        if(!GlassPixelGeometry.TryGet(Handle,out bounds,out work)||!GlassPixelGeometry.SameCapture(opticalBounds,bounds,work)&&!syntheticPreview)return false;
+        previous=GlassPixelGeometry.EnterPhysical();if(previous==IntPtr.Zero)return false;
+        if(glassSurface==null||glassSurface.Width!=bounds.Width||glassSurface.Height!=bounds.Height){
+          ReleaseGlassSurface();glassSurface=new NativeGlassSurface(bounds.Width,bounds.Height);
         }
-        using(var g=Graphics.FromImage(glassSurface.Bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,opticalTexture);}
-        var position=new PixelPoint{X=Left,Y=Top};
-        var size=new PixelSize{Width=ClientSize.Width,Height=ClientSize.Height};
+        using(var g=Graphics.FromImage(glassSurface.Bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,opticalTexture,bounds.Size);}
+        var position=new PixelPoint{X=bounds.X,Y=bounds.Y};
+        var size=new PixelSize{Width=bounds.Width,Height=bounds.Height};
         var source=new PixelPoint();
         var blend=new PixelBlend{Alpha=alpha,Format=1};
         bool ok=UpdateLayeredWindow(Handle,IntPtr.Zero,ref position,ref size,glassSurface.Dc,ref source,0,ref blend,2);
         if(ok)lastPixelAlpha=alpha;
         return ok;
-      }catch{return false;}
+      }catch{return false;}finally{if(previous!=IntPtr.Zero)GlassPixelGeometry.Restore(previous);}
     }
     [StructLayout(LayoutKind.Sequential)] struct GlassMargins {public int Left,Right,Top,Bottom;}
     [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);
@@ -1835,13 +1910,23 @@ namespace KeySwitch21 {
     Region glassRegion;
     public int CurrentPercent {get{return percent;}}
     public bool NativeBackdropConfigured {get{return nativeBackdrop;}}
+    public static BrightnessOverlay CreatePixelAware(){
+      IntPtr previous=IntPtr.Zero;BrightnessOverlay overlay=null;
+      try{
+        previous=GlassPixelGeometry.EnterPhysical();
+        overlay=new BrightnessOverlay();
+        if(previous!=IntPtr.Zero){overlay.physicalLayout=true;overlay.AutoScaleMode=AutoScaleMode.None;var hwnd=overlay.Handle;}
+        return overlay;
+      }catch{if(overlay!=null)overlay.Dispose();return new BrightnessOverlay();}
+      finally{if(previous!=IntPtr.Zero)GlassPixelGeometry.Restore(previous);}
+    }
     public BrightnessOverlay():this(true){}
     public BrightnessOverlay(bool preferNative){
       preferNativeBackdrop=preferNative;
       MaterialMode=MaterialReason="not-previewed";
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
-      ClientSize=new Size(300,44);BackColor=Color.FromArgb(31,33,38);Cursor=Cursors.Hand;
+      ClientSize=new Size(336,52);BackColor=Color.FromArgb(31,33,38);Cursor=Cursors.Hand;
       DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);
       labelFont=new Font("Microsoft JhengHei UI",13F,FontStyle.Regular,GraphicsUnit.Pixel);
       valueFont=new Font("Segoe UI",17F,FontStyle.Bold,GraphicsUnit.Pixel);
@@ -1973,11 +2058,12 @@ namespace KeySwitch21 {
       // If Windows cannot keep capture outside a non-activating window,
       // a missed mouse-up must cancel rather than pin the capsule or write.
       if(sliderDragging&&(Control.MouseButtons&MouseButtons.Left)==0){
-        sliderDragging=false;Capture=false;presentedAt=now;RefreshSlider();
+        sliderDragging=false;sliderReleaseQueued=false;Capture=false;presentedAt=now;RefreshSlider();
       }
+      SendLatestSlider(now);
       bool hover=SliderAvailable&&SliderHitTest(PointToClient(System.Windows.Forms.Cursor.Position),ClientSize);
       bool hoverChanged=hover!=sliderHover;sliderHover=hover;
-      if(sliderDragging||sliderHover||(SliderAvailable&&ClientRectangle.Contains(PointToClient(System.Windows.Forms.Cursor.Position)))||(sliderPending&&now-sliderSentAt<12000))presentedAt=now;
+      if(sliderDragging||sliderReleaseQueued||sliderHover||(SliderAvailable&&ClientRectangle.Contains(PointToClient(System.Windows.Forms.Cursor.Position)))||(sliderPending&&now-sliderSentAt<12000))presentedAt=now;
       long age=now-presentedAt;
       if(age>=HoldMs+ExitMs){Dismiss();return;}
       if(opticalTexture!=null&&!syntheticPreview&&now-lastGeometryCheck>=150){
@@ -2042,11 +2128,13 @@ namespace KeySwitch21 {
       if(optical)return ink.ToArgb()==Color.Black.ToArgb()?Color.FromArgb(220,255,255,255):Color.FromArgb(220,0,0,0);
       return light?Color.FromArgb(170,255,255,255):Color.FromArgb(170,0,0,0);
     }
-    void RenderMaterial(Graphics g,bool acrylic,Bitmap texture=null){
+    void RenderMaterial(Graphics g,bool acrylic,Bitmap texture=null,Size? pixelSize=null){
       g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
       g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-      float sx=ClientSize.Width/300F, sy=ClientSize.Height/44F;
+      g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+      Size canvas=pixelSize??ClientSize;
+      float sx=canvas.Width/300F, sy=canvas.Height/44F;
       g.ScaleTransform(sx,sy);
       var body=new RectangleF(1F,1F,298F,42F);
       Color top=highContrast?SystemColors.Window:light?Color.FromArgb(249,250,252):Color.FromArgb(44,47,54);
@@ -2059,7 +2147,7 @@ namespace KeySwitch21 {
       Color outlineBottom=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*75/100:40,255,255,255);
       Color track=highContrast?SystemColors.Control:light?Color.FromArgb(70,70,82,98):Color.FromArgb(65,245,247,250);
       Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(45,55,72):Color.FromArgb(246,249,255);
-      var bar=new RectangleF(112,19.5F,112,5);
+      var bar=new RectangleF(110,18.5F,116,7);
       bool optical=texture!=null&&!highContrast;
       if(optical){filled=OverlayInk(texture,bar);track=Color.FromArgb(90,filled);}
       using(var capsule=Round(body,21F))
@@ -2079,16 +2167,12 @@ namespace KeySwitch21 {
       // Sun and text choose contrast against their own sampled area. A thin
       // opposite-color outline protects small details over textured backgrounds.
       Color glyphInk=OverlayInk(texture,new RectangleF(13,9,28,26));
-      Color glyphOutline=OverlayOutline(glyphInk,optical);
-      for(int pass=0;pass<2;pass++){
-        float off=pass==0&&!optical?1F:0F;
-        using(var pen=new Pen(pass==0?glyphOutline:glyphInk,pass==0&&optical?3F:1.6F)){
-          pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
-          g.DrawEllipse(pen,20+off,15+off,14,14);
-          for(int i=0;i<8;i++){
-            double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
-            g.DrawLine(pen,27+off+x*10,22+off+y*10,27+off+x*13,22+off+y*13);
-          }
+      using(var pen=new Pen(glyphInk,1.5F)){
+        pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+        g.DrawEllipse(pen,20,15,14,14);
+        for(int i=0;i<8;i++){
+          double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
+          g.DrawLine(pen,27+x*10,22+y*10,27+x*13,22+y*13);
         }
       }
       using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
@@ -2096,14 +2180,9 @@ namespace KeySwitch21 {
         System.Action<string,Font,RectangleF,StringFormat> drawText=delegate(string text,Font font,RectangleF rect,StringFormat format){
           Color color=OverlayInk(texture,rect);
           using(var ink=new SolidBrush(color))
-          using(var shadow=new SolidBrush(OverlayOutline(color,optical))){
-            if(optical){
-              // Draw a restrained halo in all four directions (not just below).
-              g.DrawString(text,font,shadow,new RectangleF(rect.X-.65F,rect.Y,rect.Width,rect.Height),format);
-              g.DrawString(text,font,shadow,new RectangleF(rect.X+.65F,rect.Y,rect.Width,rect.Height),format);
-              g.DrawString(text,font,shadow,new RectangleF(rect.X,rect.Y-.65F,rect.Width,rect.Height),format);
-              g.DrawString(text,font,shadow,new RectangleF(rect.X,rect.Y+.65F,rect.Width,rect.Height),format);
-            }else if(!highContrast)g.DrawString(text,font,shadow,new RectangleF(rect.X+1,rect.Y+1,rect.Width,rect.Height),format);
+          {
+            // One unblurred glyph pass at device resolution. Avoid stacked
+            // shadows and outlines that muddy small Chinese text.
             g.DrawString(text,font,ink,rect,format);
           }
         };
@@ -2113,22 +2192,22 @@ namespace KeySwitch21 {
             drawText("等待螢幕回報，尚未確認",labelFont,new RectangleF(50,22,238,20),titleFormat);
           }else drawText(limited?"已達亮度界限":"亮度已調整",labelFont,new RectangleF(50,7,238,30),titleFormat);
         }else{
-          bool showingTarget=sliderDragging||sliderPending;
-          drawText(preview?"亮度預覽":showingTarget?"目標":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
-          drawText((showingTarget?sliderTarget:percent)+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
-          using(var shape=Round(bar,2.5F))
+          bool showingTarget=sliderDragging||sliderPending||sliderReleaseQueued;
+          drawText(preview?"亮度預覽":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
+          // The thumb tracks the gesture; the number remains driver readback.
+          drawText(percent+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
+          using(var shape=Round(bar,3.5F))
           using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
           float width=bar.Width*Math.Max(0,Math.Min(100,showingTarget?sliderTarget:shownLevel))/100F;
           if(width>0){
             var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
-            using(var shape=Round(progress,2.5F))
+            using(var shape=Round(progress,3.5F))
             using(var brush=new SolidBrush(filled))g.FillPath(brush,shape);
           }
-          if(sliderHover||showingTarget){
+          if(SliderAvailable||preview){
             float x=bar.Left+width,y=bar.Top+bar.Height/2;
-            using(var halo=new SolidBrush(Color.FromArgb(68,filled)))g.FillEllipse(halo,x-8,y-8,16,16);
-            using(var knob=new SolidBrush(filled))g.FillEllipse(knob,x-5,y-5,10,10);
-            using(var edgePen=new Pen(OverlayOutline(filled,optical),0.7F))g.DrawEllipse(edgePen,x-5,y-5,10,10);
+            float radius=sliderHover||showingTarget?6F:4.5F;
+            using(var knob=new SolidBrush(filled))g.FillEllipse(knob,x-radius,y-radius,radius*2,radius*2);
           }
         }
       }
@@ -2623,6 +2702,7 @@ namespace KeySwitch21 {
     const int BrightUnavailable=0,BrightApplied=1,BrightFailed=2,BrightLimit=3,BrightAmbiguous=4,BrightCancelled=5,BrightPending=6;
     const int WM_BRIGHTNESS_RESULT=0x8044;
     int brightnessGeneration,brightnessBusy;
+    bool brightnessWasSlider;
     int lastBrightnessWarning=-1;
     long lastBrightnessWarningAt;
     readonly Stopwatch brightnessNoticeClock=Stopwatch.StartNew();
@@ -2837,11 +2917,13 @@ namespace KeySwitch21 {
     }
     bool StartBrightness(int amount,bool externalOnly,BrightnessEndpoint expected){
       if(System.Threading.Interlocked.CompareExchange(ref brightnessBusy,1,0)!=0)return false;
+      brightnessWasSlider=expected!=null;
       brightnessEndpoint=null;
+      if(expected==null&&brightnessOverlay!=null&&!brightnessOverlay.IsDisposed)brightnessOverlay.SetAdjustmentHandler(null);
       int generation=System.Threading.Volatile.Read(ref brightnessGeneration);
       IntPtr target=Handle, monitor=IntPtr.Zero;int logicalScreens=0;
       if(expected!=null)monitor=expected.Monitor;
-      else try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;brightnessArea=Screen.FromPoint(p).WorkingArea;monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
+      else try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;brightnessArea=BrightnessWorkArea();monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
       catch{} // WMI can still work even if no desktop screen is discoverable.
       bool queued=System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused){
         Func<bool> activeRequest=delegate{return System.Threading.Volatile.Read(ref brightnessGeneration)==generation;};
@@ -2868,6 +2950,10 @@ namespace KeySwitch21 {
       if(!queued)System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
       return queued;
     }
+    static Rectangle BrightnessWorkArea(){
+      Rectangle area=GlassPixelGeometry.CursorWorkArea();
+      return area.Width>0?area:Screen.FromPoint(Cursor.Position).WorkingArea;
+    }
     public static GlassOptions BrightnessGlassOptions=GlassOptions.Default;
     static void HideBrightnessOverlay(){if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed){try{bool wasVisible=brightnessOverlay.Visible;brightnessOverlay.Dismiss();if(wasVisible)DwmFlush();}catch{}}}
     public static void EndBrightnessPreview(){HideBrightnessOverlay();}
@@ -2875,16 +2961,16 @@ namespace KeySwitch21 {
     public static string BrightnessMaterialReason{get{return brightnessOverlay==null||brightnessOverlay.IsDisposed?"not-previewed":brightnessOverlay.MaterialReason;}}
     public static void DemoBrightnessGlass(GlassOptions options){
       try{
-        if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=new BrightnessOverlay();
+        if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=BrightnessOverlay.CreatePixelAware();
         HideBrightnessOverlay();brightnessOverlay.SetGlassOptions(options);
-        brightnessOverlay.DemoOptics(Screen.FromPoint(Cursor.Position).WorkingArea);
+        brightnessOverlay.DemoOptics(BrightnessWorkArea());
       }catch{}
     }
     public static void PreviewBrightnessGlass(GlassOptions options){
       try{
-        if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=new BrightnessOverlay();
+        if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=BrightnessOverlay.CreatePixelAware();
         HideBrightnessOverlay();brightnessOverlay.SetGlassOptions(options);
-        brightnessOverlay.Preview(Screen.FromPoint(Cursor.Position).WorkingArea);
+        brightnessOverlay.Preview(BrightnessWorkArea());
       }catch{}
     }
     void ShowBrightnessResult(int packed){
@@ -2893,8 +2979,8 @@ namespace KeySwitch21 {
       if(result==BrightApplied||result==BrightLimit||result==BrightPending){
         if(result!=BrightPending)lastBrightnessWarning=-1;
         try{
-          if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=new BrightnessOverlay();
-          Rectangle area=brightnessArea.Width>0?brightnessArea:Screen.FromPoint(Cursor.Position).WorkingArea;
+          if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=BrightnessOverlay.CreatePixelAware();
+          Rectangle area=brightnessArea.Width>0?brightnessArea:BrightnessWorkArea();
           brightnessOverlay.SetGlassOptions(BrightnessGlassOptions);
           if(result==BrightPending)brightnessOverlay.PresentUnconfirmed(area);
           else{
@@ -3182,7 +3268,17 @@ namespace KeySwitch21 {
         bool current=m.LParam.ToInt32()==brightnessGeneration;
         brightnessEndpoint=current?completionEndpoint:null;completionEndpoint=null;
         System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
-        if(current)ShowBrightnessResult(m.WParam.ToInt32());return;
+        if(current){
+          int packed=m.WParam.ToInt32(),result=packed&255;
+          if(brightnessWasSlider){
+            if(brightnessOverlay==null||brightnessOverlay.IsDisposed||!brightnessOverlay.Visible||!brightnessOverlay.SliderPending){brightnessEndpoint=null;return;}
+            if((result==BrightApplied||result==BrightLimit)&&brightnessEndpoint!=null){
+              brightnessOverlay.CompleteSliderReadback(BrightnessResultPercent(packed));return;
+            }
+          }
+          ShowBrightnessResult(packed);
+        }
+        return;
       }
       if(m.Msg==0x8043){
         if(screenshotHook!=null&&m.LParam.ToInt32()==screenshotGeneration&&unchecked((uint)(Environment.TickCount-GetMessageTime()))<1500){
@@ -3344,6 +3440,7 @@ function Update-Shot([switch]$Force){
     if(Test-Path -LiteralPath $fnPause){
       if($script:shotWanted -ne -2){$script:shotHelper.Stop();$script:shotWanted=-2}
       if($script:cfg.ShortcutsEnabled -or $script:cfg.FunctionRowsEnabled -or $script:cfg.AdvancedEnabled -or $script:cfg.AutoProfile){
+        Remember-ShortcutPause $script:cfg
         $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
         Save-Config
       }
@@ -3526,7 +3623,7 @@ function Open-CaptureFolder{
 }
 $mScreenshots.Add_Click({try{Open-CaptureFolder}catch{Notice "無法開啟截圖資料夾：$($_.Exception.Message)" 'Error'}})
 $mShotOff.Add_Click({
-  try{Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII;$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
+  try{Remember-ShortcutPause $script:cfg;Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII;$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
 foreach($c in $shotForm.Controls){
   if($c -isnot [Windows.Forms.Button]){$c.ForeColor=$ink}
@@ -3763,7 +3860,7 @@ $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
 
 # English preview for primary controls (legacy device error/driver strings remain Traditional Chinese).
 if($script:cfg.Language -eq 'en-US'){
-  $translations=@{'鍵盤與快捷鍵'='Keyboards and shortcuts';'裝置與偏好'='Devices and preferences';'快捷鍵與設定'='Shortcuts and settings';'內建鍵盤'='Internal keyboard';'緊急恢復'='Emergency restore';'暫停屏蔽'='Pause blocking';'功能列與 Fn'='Function keys and Fn';'重新自動辨識'='Detect again';'完成'='Done';'使用引導'='Getting started';'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇指定外接鍵盤。'='Reconnect, scan and select the external keyboard.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入 Windows 時啟動'='Launch at sign-in';'啟動 LAYR 時自動屏蔽'='Auto-block on launch';'選好兩把鍵盤後直接啟用；LAYR 會自動確認，不需要輸入測試文字。'='Select both keyboards and enable. LAYR verifies automatically; no typing test.';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復並離開'='Restore and exit'}
+  $translations=@{'鍵盤與快捷鍵'='Keyboards and shortcuts';'裝置與偏好'='Devices and preferences';'快捷鍵與設定'='Shortcuts and settings';'內建鍵盤'='Internal keyboard';'緊急恢復'='Emergency restore';'暫停屏蔽'='Pause blocking';'功能列與 Fn'='Function keys and Fn';'重新自動辨識'='Detect again';'完成'='Done';'使用引導'='Getting started';'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇指定外接鍵盤。'='Reconnect, scan and select the external keyboard.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入 Windows 時啟動'='Launch at sign-in';'啟動 LAYR 時自動屏蔽'='Auto-block on launch';'選好兩把鍵盤後直接啟用；LAYR 會自動確認，不需要輸入測試文字。'='Select both keyboards and enable. LAYR verifies automatically; no typing test.';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復快捷鍵'='Restore shortcuts';'恢復並離開'='Restore and exit'}
   foreach($ctl in @($f.Controls)+@($homeCard.Controls)+@($deviceOptions.Controls)){if($ctl -and $translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
   foreach($ctl in $menu.Items){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
 }
@@ -4907,7 +5004,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.14 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.15 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4954,7 +5051,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.14 Beta'
+    'LAYR 4.1.15 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -5137,7 +5234,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.14'){
+    if($latest -gt [version]'4.1.15'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -5161,6 +5258,45 @@ function Open-Studio{
   finally{$script:shortcutEditing=$false;Update-Shot -Force;Refresh-ShieldUi;Log ("Shortcut status: "+$shotStatus.Text)}
 }
 $bStudio.Add_Click({Open-Studio});$mStudio.Add_Click({Open-Studio})
+function Resume-Shortcuts{
+  if(!$script:shotHelper -or $script:shortcutEditing -or $script:closing){return}
+  $paused=Test-Path -LiteralPath $fnPause
+  $marker=if($paused){(Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks}else{0L}
+  $plan=Get-ShortcutResumePlan $script:cfg $paused
+  if(!$plan.HasRules){Notice (L '還沒有儲存快捷鍵。先在 Keyboard Studio 新增。' 'No saved shortcuts. Add one in Keyboard Studio.');Open-Studio;return}
+  if($plan.NeedsConsent){
+    if([Windows.Forms.MessageBox]::Show((L '恢復目前設定檔內所有已儲存的快捷鍵、Fn 及進階規則？不會啟用內建鍵盤屏蔽。' 'Enable all saved shortcut, Fn, and advanced rules in this profile? Internal keyboard blocking stays unchanged.'),'LAYR','YesNo','Question') -ne 'Yes'){return}
+  }
+  $keys=@('ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled','AutoProfile')
+  $before=@{};foreach($key in $keys){$before[$key]=$script:cfg.$key}
+  try{
+    $latest=if(Test-Path -LiteralPath $fnPause){(Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks}else{0L}
+    if($marker -ne $latest){throw '收到新的緊急暫停要求，請再確認。'}
+    foreach($key in $keys){$script:cfg.$key=$plan.$key}
+    # Save first. If the marker remains or a new one arrives, normal safety
+    # checks still keep all custom input stopped.
+    Save-Config
+    if($paused){
+      if(!(Test-Path -LiteralPath $fnPause) -or (Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks -ne $marker){throw '緊急暫停狀態已改變，請再確認。'}
+      Remove-Item -LiteralPath $fnPause -Force -ErrorAction Stop
+      Save-Config
+    }
+    $script:shotHelper.Stop();$script:shotWanted=-1;$script:shotActivationFailed=$false
+    Invalidate-ProfileRoute;Invalidate-ShotProof;$script:shotRefresh=$true
+    Update-Shot -Force;Refresh-ShieldUi
+    $message=[string]$shotStatus.Text
+    if($script:shotWanted -in @(2,3)){$message=(L '已重新檢查；等待指定鍵盤／設定檔連線確認。' 'Checking the intended keyboard or profile; waiting for connection proof.')}
+    $tip.ShowBalloonTip(3000,(L '快捷鍵恢復' 'Restore shortcuts'),$message,[Windows.Forms.ToolTipIcon]::Info)
+  }catch{
+    foreach($key in $keys){$script:cfg.$key=$before[$key]}
+    if($paused -and !(Test-Path -LiteralPath $fnPause)){try{Set-Content -LiteralPath $fnPause -Value STOP -Encoding ASCII -ErrorAction Stop}catch{}}
+    try{Save-Config}catch{}
+    $script:shotHelper.Stop();$script:shotWanted=-1;Update-Shot -Force;Refresh-ShieldUi
+    Notice ((L '無法恢復快捷鍵：' 'Could not restore shortcuts: ')+$_.Exception.Message) 'Warning'
+  }
+}
+if($bResumeShot){$bResumeShot.Add_Click({Resume-Shortcuts})}
+if($mShotResume){$mShotResume.Add_Click({Resume-Shortcuts})}
 function New-GettingStartedDialog{
   $guide=New-Object Windows.Forms.Form
   $guide.Text='LAYR | '+(L '首次使用引導' 'Getting started');$guide.ClientSize=New-Object Drawing.Size(640,410);$guide.StartPosition='CenterParent';$guide.Font=$f.Font;$guide.BackColor=$baseColor;$guide.ForeColor=$ink;$guide.FormBorderStyle='FixedDialog';$guide.MaximizeBox=$false;$guide.MinimizeBox=$false
@@ -5349,6 +5485,7 @@ function Pause-UI([switch]$All,[switch]$ForExit){
   $script:autoStartAttempted=$true
   if(!$ForExit -and $script:cfg.PSObject.Properties['AutoShield']){Disable-AutoShield}
   if($All){
+    Remember-ShortcutPause $script:cfg
     $script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
     $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false
     $script:shotWanted=-1

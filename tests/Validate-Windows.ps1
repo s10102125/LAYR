@@ -117,10 +117,23 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
 & {
     $tokens=$null;$errors=$null
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
-    foreach($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Shield-UiDecision','Resolve-SetupPair','Home-ShortcutState','Home-Action','Can-RememberShield','Read-ShieldUiState','Refresh-ShieldUi','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
+    foreach($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Shield-UiDecision','Resolve-SetupPair','Remember-ShortcutPause','Get-ShortcutResumePlan','Home-ShortcutState','Home-Action','Can-RememberShield','Read-ShieldUiState','Refresh-ShieldUi','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
         $fn=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
         . ([scriptblock]::Create($fn.Extent.Text))
     }
+    $resumeSettings=[pscustomobject]@{ActiveProfile='profile-a';ShortcutRules=@('normal');FunctionRows=@('fn');AdvancedRules=@('advanced');Profiles=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$true;AutoProfile=$false;Armed=$false;AutoShield=$false;ShotOnlyUSB=$true;ShotReceiver='HID-test'}
+    Remember-ShortcutPause $resumeSettings
+    $resumeSettings.ShortcutsEnabled=$false;$resumeSettings.AdvancedEnabled=$false
+    $plan=Get-ShortcutResumePlan $resumeSettings $true
+    if(!$plan.ShortcutsEnabled -or $plan.FunctionRowsEnabled -or !$plan.AdvancedEnabled -or $plan.NeedsConsent -or $plan.AutoProfile -or $resumeSettings.Armed -or $resumeSettings.AutoShield -or !$resumeSettings.ShotOnlyUSB){throw 'Shortcut resume changed disabled groups or keyboard safety'}
+    Remember-ShortcutPause $resumeSettings
+    $plan=Get-ShortcutResumePlan $resumeSettings $true
+    if($plan.NeedsConsent -or !$plan.ShortcutsEnabled -or !$plan.AdvancedEnabled){throw 'Repeat pause erased resume snapshot'}
+    $resumeSettings.ActiveProfile='profile-b'
+    $plan=Get-ShortcutResumePlan $resumeSettings $true
+    if(!$plan.NeedsConsent -or !$plan.FunctionRowsEnabled -or $plan.AutoProfile){throw 'Legacy/other profile resume needs explicit consent'}
+    $resumeSettings.ShortcutResume=$null;$resumeSettings.ShortcutRules=@();$resumeSettings.FunctionRows=@();$resumeSettings.AdvancedRules=@()
+    if((Get-ShortcutResumePlan $resumeSettings $true).HasRules){throw 'Resume invented shortcuts'}
     $script:cfg=[pscustomobject]@{Language='zh-TW';Theme='Light';Startup=$false;AutoShield=$false;Internal='';External='';ExternalKind=''}
     $script:scanTask=$null;$script:probeReady=$true;$script:filterRecoveryFailed=$false;$script:homeScanState='Ready'
     $hp=[pscustomobject]@{Kind='Internal';Problem=0;InstanceId='ACPI\HPQ8001\test';Connected=$false;FriendlyName='HP keyboard'}
@@ -172,7 +185,7 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
         Refresh-ShieldUi
         if($status.Text -ne $script:filter.Status -or $homeShortcut.Text -notmatch '等待指定外接鍵盤' -or !$homeCard.ClientRectangle.Contains($homeShortcut.Bounds)){throw 'Independent live blocking/shortcut state regression'}
         $script:shotWanted=1;Refresh-ShieldUi
-        if($homeShortcut.Text -ne '已啟用' -or $status.Text -ne $script:filter.Status){throw 'Shortcut reconnect left stale dashboard warning'}
+        if($homeShortcut.Text -ne '已啟用' -or $status.Text -ne $script:filter.Status -or !$bResumeShot.Enabled -or $bResumeShot.Parent -ne $homeCard -or !$homeCard.ClientRectangle.Contains($bResumeShot.Bounds) -or $homeShortcut.Bounds.IntersectsWith($bResumeShot.Bounds)){throw 'Shortcut reconnect left stale dashboard warning'}
 
         $script:filter.IsBlocked=$false;$script:filter.Status='等候指定外接鍵盤・內建鍵盤未屏蔽';Refresh-ShieldUi
         if($bArm.Enabled -or $nextStep.Text -notmatch '不必再按啟用' -or (Can-RememberShield $script:filter $false)){throw 'Reconnect UI regression'}
@@ -183,7 +196,7 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
         $deviceOptions.Dispose();$f.Dispose();Remove-Item -LiteralPath $mockDir -Force -Recurse
     }
 }
-Write-Host 'Actual dashboard controls, automatic identification, ambiguous and remembered device safety, one-consent gate, no typing test and recovery states passed.'
+Write-Host 'Actual dashboard controls, safe shortcut resume plan, device gates, one-consent gate, no typing test and recovery states passed.'
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.Core.dll'
@@ -815,6 +828,10 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
            [KeySwitch21.GlassPixelGeometry]::SameCapture($physical,[Drawing.Rectangle]::new(776,982,375,55),$workArea)){throw '125-percent logical/physical geometry mismatch not rejected'}
         $negative=[Drawing.Rectangle]::new(-1500,-200,450,66)
         if(![KeySwitch21.GlassPixelGeometry]::SameCapture($negative,$negative,[Drawing.Rectangle]::new(-1920,-1080,1920,1080))){throw 'Negative monitor geometry incorrectly rejected'}
+        foreach($dpi in @(96,120,144,192)){
+          $pixels=[KeySwitch21.GlassPixelGeometry]::CapsulePixels($dpi)
+          if($pixels.Width -ne [int](336*$dpi/96) -or $pixels.Height -ne [int](52*$dpi/96)){throw 'Device pixel capsule size regression'}
+        }
         $dockLocation=[KeySwitch21.GlassPixelGeometry]::OverlayLocation($workArea,[Drawing.Size]::new(375,55))
         if(($dockLocation.Y+55) -ne ($workArea.Bottom-80)){throw 'Dock clearance regression'}
         Write-Host 'Physical HWND and monitor bounds, 125-percent mismatch rejection, negative monitor and dock clearance passed (no screen pixels sampled).'
@@ -852,21 +869,27 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $flags=[Reflection.BindingFlags]'Instance,NonPublic'
         $t=$overlay.GetType()
         $down=$t.GetMethod('OnMouseDown',$flags);$move=$t.GetMethod('OnMouseMove',$flags);$up=$t.GetMethod('OnMouseUp',$flags)
-        $y=[int]($overlay.ClientSize.Height/2);$x1=[int]($overlay.ClientSize.Width*168/300);$x2=[int]($overlay.ClientSize.Width*224/300)
+        $y=[int]($overlay.ClientSize.Height/2);$x1=[int]($overlay.ClientSize.Width*168/300);$x2=[int]($overlay.ClientSize.Width*227/300)
         $left=[Windows.Forms.MouseButtons]::Left
         $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x1,$y,0)))
+        if(!$overlay.SliderDragging -or $script:sliderWrites -ne 1 -or [Math]::Abs($script:sliderValue-50) -gt 1 -or !$overlay.SliderPending -or $overlay.CurrentPercent -ne 57){throw 'First mouse-down must submit immediately without fabricating readback'}
+        $move.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,0,$x1+12,$y,0)))
         $move.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,0,$x2,$y,0)))
-        if(!$overlay.SliderDragging -or $script:sliderWrites -ne 0){throw 'Drag did not preview or wrote before mouse-up'}
+        if($script:sliderWrites -ne 1){throw 'Slider started overlapping hardware request'}
+        [Threading.Thread]::Sleep(120)
+        $overlay.CompleteSliderReadback(50)
+        if($script:sliderWrites -ne 2 -or $script:sliderValue -ne 100 -or !$overlay.SliderDragging -or $overlay.CurrentPercent -ne 50){throw 'Latest drag value was not sent during drag after readback'}
         $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
         $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
-        if($script:sliderWrites -ne 1 -or $script:sliderValue -ne 100 -or !$overlay.SliderPending -or $overlay.CurrentPercent -ne 57){throw 'Slider must submit once and not fabricate confirmed readback'}
-        $overlay.Present(100,$false,$area)
-        if($overlay.SliderPending -or $overlay.CurrentPercent -ne 100){throw 'Slider result did not reset pending state'}
+        $overlay.CompleteSliderReadback(100)
+        if($script:sliderWrites -ne 2 -or $overlay.SliderPending -or $overlay.CurrentPercent -ne 100){throw 'Slider duplicated final write or failed to show confirmed value'}
         $overlay.SetAdjustmentHandler($callback)
         $down.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x1,$y,0)))
+        $move.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,0,$x2,$y,0)))
         $overlay.Dismiss()
         $up.Invoke($overlay,@([Windows.Forms.MouseEventArgs]::new($left,1,$x2,$y,0)))
-        if($script:sliderWrites -ne 1 -or $overlay.SliderDragging -or $overlay.SliderAvailable){throw 'Dismissed drag issued a write'}
+        $overlay.CompleteSliderReadback(50)
+        if($script:sliderWrites -ne 3 -or $overlay.SliderDragging -or $overlay.SliderAvailable){throw 'Dismissed drag issued a queued write'}
         $overlay.Preview($area);$overlay.SetAdjustmentHandler($callback)
         if($overlay.SliderAvailable){throw 'Preview incorrectly enabled hardware slider'}
         $overlay.Present(-1,$false,$area)
@@ -874,7 +897,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $overlay.PresentUnconfirmed($area)
         if(!$overlay.Visible -or !$overlay.PendingReadback -or $overlay.CurrentPercent -ne -1 -or $overlay.SliderAvailable){throw 'Pending brightness reported false success or percentage'}
         $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
-        Write-Host 'Glass brightness capsule, slider one-shot drag/cancel, readback gating, preview isolation, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
+        Write-Host 'Glass brightness capsule, live slider immediate/coalesced writes and cancel, readback gating, preview isolation, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
       }finally{$overlay.Dispose()}
       $nativeGlass=New-Object KeySwitch21.BrightnessOverlay
       try{
