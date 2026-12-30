@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.9 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.10 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.9 Beta' 500 29 126 26
+$ver=Label '4.1.10 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1441,10 +1441,10 @@ namespace KeySwitch21 {
       int w=input.Width,h=input.Height;byte[] raw=null,temp=null,soft=null,result=null;Bitmap output=null;
       try{
         raw=Pixels(input);temp=new byte[raw.Length];soft=new byte[raw.Length];result=new byte[raw.Length];
-        double scale=h/76.0;
+        double scale=h/66.0;
         int blur=(int)Math.Round(o.Blur*scale);BlurPass(raw,temp,w,h,blur,true);BlurPass(temp,soft,w,h,blur,false);
         double radius=h*0.43,band=Math.Max(1,o.Band*scale),strength=o.Refraction*scale,dispersion=o.Dispersion*scale;
-        double shape=o.Shape/100.0,tint=light?0.46:0.52;
+        double shape=o.Shape/100.0;
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
           double dx=x+0.5-w/2.0,dy=y+0.5-h/2.0;
           double qx=Math.Abs(dx)-(w/2.0-radius),qy=Math.Abs(dy)-(h/2.0-radius);
@@ -1456,6 +1456,11 @@ namespace KeySwitch21 {
           double edge=Math.Pow(Clamp(1-distance/band,0,1),shape);
           double sx=x-nx*strength*edge,sy=y-ny*strength*edge;
           int i=(y*w+x)*4;
+          double luminance=Sample(soft,w,h,sx,sy,2)*0.2126+Sample(soft,w,h,sx,sy,1)*0.7152+Sample(soft,w,h,sx,sy,0)*0.0722;
+          // Preserve actual scene color wherever contrast permits; tint only as
+          // much as needed for legible foreground against bright/dark content.
+          double tint=light?Clamp(Math.Max(.22,(180-luminance)/Math.Max(1,248-luminance)),.22,.70):
+            Clamp(Math.Max(.24,(luminance-116)/Math.Max(1,luminance-30)),.24,.70);
           for(int c=0;c<3;c++){
             // Bitmap channels are B,G,R. Opposite offsets are applied to blue/red.
             double shift=(c-1)*dispersion*edge;
@@ -1499,12 +1504,15 @@ namespace KeySwitch21 {
     GlassOptions options=GlassOptions.Default;
     Bitmap opticalTexture;
     Rectangle opticalBounds;
-    bool opticalLight,preview;
+    bool opticalLight,preview,pendingReadback,pixelGlass;
+    byte lastPixelAlpha=255;
     System.Threading.Tasks.Task<Bitmap> opticalTask;
     long captureStarted;
     const int CaptureDeadlineMs=260;
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
     public bool OpticalTextureActive {get{return opticalTexture!=null;}}
+    public bool PixelGlassActive {get{return pixelGlass;}}
+    public bool PendingReadback {get{return pendingReadback;}}
     public void SetGlassOptions(GlassOptions value){
       value=value??GlassOptions.Default;
       if(!options.Same(value)){Dismiss();options=value;}
@@ -1527,10 +1535,63 @@ namespace KeySwitch21 {
     void ResetOptics(){CancelOpticalTask();ReleaseOptics();}
     void ShowPrepared(){
       presentedAt=transitionAt=motion.ElapsedMilliseconds;
-      if(opticalTexture!=null){if(nativeBackdrop)DisableBackdrop();}
-      else ConfigureBackdrop();
-      Opacity=nativeBackdrop||highContrast||!transparency?1:Visible||!animate?GlassOpacity(light):0.80;
-      Invalidate();if(!Visible)Show();timer.Stop();timer.Start();
+      if(opticalTexture!=null){
+        if(nativeBackdrop)DisableBackdrop();
+        if(!pixelGlass)EnablePixelGlass();
+      }else{DisablePixelGlass();ConfigureBackdrop();}
+      if(pixelGlass){
+        if(!PaintPixelGlass(255)){DisablePixelGlass();}
+      }
+      if(!pixelGlass)Opacity=nativeBackdrop||highContrast||!transparency?1:Visible||!animate?GlassOpacity(light):0.80;
+      Invalidate();if(!Visible)Show();
+      if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();Invalidate();}
+      timer.Stop();timer.Start();
+    }
+    [StructLayout(LayoutKind.Sequential)] struct PixelPoint {public int X,Y;}
+    [StructLayout(LayoutKind.Sequential)] struct PixelSize {public int Width,Height;}
+    [StructLayout(LayoutKind.Sequential,Pack=1)] struct PixelBlend {public byte Op,Flags,Alpha,Format;}
+    [DllImport("user32.dll",EntryPoint="GetWindowLongW",SetLastError=true)] static extern int GetGlassStyle(IntPtr hwnd,int index);
+    [DllImport("user32.dll",EntryPoint="SetWindowLongW",SetLastError=true)] static extern int SetGlassStyle(IntPtr hwnd,int index,int value);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dst,ref PixelPoint position,ref PixelSize size,IntPtr src,ref PixelPoint origin,uint key,ref PixelBlend blend,uint flags);
+    const int EXSTYLE=-20,WS_EX_LAYERED=0x00080000;
+    void ClearGlassRegion(){
+      Region previous=glassRegion;Region=null;glassRegion=null;if(previous!=null)previous.Dispose();
+    }
+    void EnablePixelGlass(){
+      if(highContrast||!transparency||opticalTexture==null)return;
+      try{
+        Opacity=1;AllowTransparency=false;
+        IntPtr hwnd=Handle;
+        int style=GetGlassStyle(hwnd,EXSTYLE);
+        // SetLayeredWindowAttributes and UpdateLayeredWindow cannot be mixed:
+        // reset the layered bit before enabling per-pixel composition.
+        SetGlassStyle(hwnd,EXSTYLE,style&~WS_EX_LAYERED);
+        SetGlassStyle(hwnd,EXSTYLE,style|WS_EX_LAYERED);
+        pixelGlass=(GetGlassStyle(hwnd,EXSTYLE)&WS_EX_LAYERED)!=0;
+        if(pixelGlass){ClearGlassRegion();DoubleBuffered=false;}
+      }catch{DisablePixelGlass();}
+    }
+    void DisablePixelGlass(){
+      if(!pixelGlass)return;
+      pixelGlass=false;ReleaseGlassSurface();
+      try{if(IsHandleCreated){int style=GetGlassStyle(Handle,EXSTYLE);SetGlassStyle(Handle,EXSTYLE,style&~WS_EX_LAYERED);}}catch{}
+      DoubleBuffered=true;SetGlassRegion();
+    }
+    bool PaintPixelGlass(byte alpha){
+      if(!pixelGlass||opticalTexture==null)return false;
+      try{
+        if(glassSurface==null||glassSurface.Width!=ClientSize.Width||glassSurface.Height!=ClientSize.Height){
+          ReleaseGlassSurface();glassSurface=new NativeGlassSurface(ClientSize.Width,ClientSize.Height);
+        }
+        using(var g=Graphics.FromImage(glassSurface.Bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,opticalTexture);}
+        var position=new PixelPoint{X=Left,Y=Top};
+        var size=new PixelSize{Width=ClientSize.Width,Height=ClientSize.Height};
+        var source=new PixelPoint();
+        var blend=new PixelBlend{Alpha=alpha,Format=1};
+        bool ok=UpdateLayeredWindow(Handle,IntPtr.Zero,ref position,ref size,glassSurface.Dc,ref source,0,ref blend,2);
+        if(ok)lastPixelAlpha=alpha;
+        return ok;
+      }catch{return false;}
     }
     [StructLayout(LayoutKind.Sequential)] struct GlassMargins {public int Left,Right,Top,Bottom;}
     [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled([MarshalAs(UnmanagedType.Bool)] out bool enabled);
@@ -1555,6 +1616,7 @@ namespace KeySwitch21 {
       IntPtr dc,dib,previous;
       internal readonly int Width,Height;
       internal Bitmap Bitmap;
+      internal IntPtr Dc{get{return dc;}}
       internal NativeGlassSurface(int width,int height){
         Width=width;Height=height;
         try{
@@ -1588,7 +1650,7 @@ namespace KeySwitch21 {
       preferNativeBackdrop=preferNative;
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
-      ClientSize=new Size(336,76);BackColor=Color.FromArgb(31,33,38);
+      ClientSize=new Size(316,66);BackColor=Color.FromArgb(31,33,38);
       DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);
       labelFont=new Font("Microsoft JhengHei UI",13.5F,FontStyle.Regular,GraphicsUnit.Pixel);
       valueFont=new Font("Segoe UI",20F,FontStyle.Bold,GraphicsUnit.Pixel);
@@ -1602,7 +1664,7 @@ namespace KeySwitch21 {
       base.WndProc(ref m);
       if((m.Msg==0x031E||m.Msg==0x001A||m.Msg==0x031A)&&Visible&&!IsDisposed&&timer!=null){
         // Reapply on DWM composition, system setting and theme changes.
-        ReadTheme();ResetOptics();ConfigureBackdrop();Invalidate();
+        ReadTheme();ResetOptics();DisablePixelGlass();ConfigureBackdrop();Invalidate();
       }
     }
     static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF rect,float radius){
@@ -1616,14 +1678,15 @@ namespace KeySwitch21 {
       path.CloseFigure();return path;
     }
     void SetGlassRegion(){
-      if(ClientSize.Width<=2||ClientSize.Height<=2)return;
-      using(var path=Round(new RectangleF(0,0,ClientSize.Width,ClientSize.Height),ClientSize.Height*0.43F)){
+      if(pixelGlass||ClientSize.Width<=2||ClientSize.Height<=2)return;
+      using(var path=Round(new RectangleF(0,0,ClientSize.Width,ClientSize.Height),ClientSize.Height*0.49F)){
         Region next=new Region(path);Region previous=glassRegion;
         Region=next;glassRegion=next;if(previous!=null)previous.Dispose();
       }
     }
     protected override void OnSizeChanged(EventArgs e){
-      base.OnSizeChanged(e);SetGlassRegion();ReleaseGlassSurface();ReleaseOptics();
+      base.OnSizeChanged(e);SetGlassRegion();
+      if(!pixelGlass){ReleaseGlassSurface();ReleaseOptics();}
     }
     void ReleaseGlassSurface(){if(glassSurface!=null){glassSurface.Dispose();glassSurface=null;}}
     public static bool NativeBackdropAllowed(bool prefer,bool transparencyEnabled,bool highContrastEnabled,bool composed){
@@ -1704,6 +1767,14 @@ namespace KeySwitch21 {
       if(age>=HoldMs+ExitMs){Dismiss();return;}
       float previousLevel=shownLevel;
       if(percent>=0)shownLevel=animate?ProgressAt(fromLevel,percent,now-transitionAt):percent;
+      if(pixelGlass){
+        byte alpha=255;
+        if(animate&&age>=HoldMs)alpha=(byte)Math.Max(1,255-(age-HoldMs)*255/ExitMs);
+        if(alpha!=lastPixelAlpha||Math.Abs(previousLevel-shownLevel)>0.01F){
+          if(!PaintPixelGlass(alpha)){DisablePixelGlass();Invalidate();}
+        }
+        return;
+      }
       double target=highContrast||!transparency||nativeBackdrop?1:GlassOpacity(light);
       // Native Acrylic needs a non-layered HWND; never animate its form opacity.
       if(animate&&transparency&&!nativeBackdrop){
@@ -1714,10 +1785,11 @@ namespace KeySwitch21 {
       if(Math.Abs(previousLevel-shownLevel)>0.01F)Invalidate();
     }
     protected override void OnPaintBackground(PaintEventArgs e){
-      if(!nativeBackdrop)base.OnPaintBackground(e);
+      if(!nativeBackdrop&&!pixelGlass)base.OnPaintBackground(e);
     }
     protected override void OnPaint(PaintEventArgs e){
       base.OnPaint(e);
+      if(pixelGlass)return;
       if(nativeBackdrop){
         try{
           if(glassSurface==null)glassSurface=new NativeGlassSurface(ClientSize.Width,ClientSize.Height);
@@ -1737,85 +1809,88 @@ namespace KeySwitch21 {
       try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,acrylic);}return bitmap;}
       catch{bitmap.Dispose();throw;}
     }
+    public Bitmap RenderOpticalPreview(Bitmap texture){
+      var bitmap=new Bitmap(ClientSize.Width,ClientSize.Height,PixelFormat.Format32bppPArgb);
+      try{using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.Transparent);RenderMaterial(g,false,texture);}return bitmap;}
+      catch{bitmap.Dispose();throw;}
+    }
     void RenderMaterial(Graphics g,bool acrylic,Bitmap texture=null){
       g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
       g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-      float sx=ClientSize.Width/336F, sy=ClientSize.Height/76F;
+      float sx=ClientSize.Width/316F, sy=ClientSize.Height/66F;
       g.ScaleTransform(sx,sy);
-      var body=new RectangleF(0.9F,0.9F,334.2F,74.2F);
-      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(252,254,255):Color.FromArgb(66,70,79);
-      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(222,228,236):Color.FromArgb(24,27,34);
+      var body=new RectangleF(1.2F,1.2F,313.6F,63.6F);
+      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(249,250,252):Color.FromArgb(44,47,54);
+      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(229,233,239):Color.FromArgb(24,27,34);
       if(acrylic){
-        // Real blur belongs to DWM. Preserve alpha in our surface to expose it.
-        top=light?Color.FromArgb(26,255,255,255):Color.FromArgb(34,218,232,255);
-        bottom=light?Color.FromArgb(9,234,244,255):Color.FromArgb(36,5,10,20);
+        top=light?Color.FromArgb(16,255,255,255):Color.FromArgb(20,218,232,255);
+        bottom=light?Color.FromArgb(7,234,244,255):Color.FromArgb(22,5,10,20);
       }
-      Color outline=highContrast?SystemColors.WindowText:light?Color.FromArgb(170,255,255,255):Color.FromArgb(125,236,243,255);
-      Color track=highContrast?SystemColors.Control:light?Color.FromArgb(190,199,211):Color.FromArgb(83,89,100);
-      Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(42,58,78):Color.FromArgb(242,247,255);
-      using(var capsule=Round(body,32))
+      Color outlineTop=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*255/100:115,255,255,255);
+      Color outlineBottom=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*75/100:40,255,255,255);
+      Color track=highContrast?SystemColors.Control:light?Color.FromArgb(70,70,82,98):Color.FromArgb(65,245,247,250);
+      Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(45,55,72):Color.FromArgb(246,249,255);
+      using(var capsule=Round(body,31.5F))
       using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F))
-      using(var edge=new Pen(texture!=null?Color.FromArgb(options.BorderOpacity*255/100,255,255,255):outline,Math.Max(0.1F,texture!=null?options.BorderWidth/10F:1.4F))){
+      using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,outlineTop,outlineBottom,90F))
+      using(var edge=new Pen(rim,Math.Max(0.1F,texture!=null?options.BorderWidth/10F:0.85F))){
         if(texture!=null){
-          var state=g.Save();g.SetClip(capsule);
-          g.DrawImage(texture,new RectangleF(0,0,336,76));g.Restore(state);
+          // TextureBrush path fill preserves antialiasing at the boundary,
+          // unlike SetClip followed by DrawImage.
+          using(var brush=new TextureBrush(texture,System.Drawing.Drawing2D.WrapMode.Clamp)){
+            brush.ScaleTransform(316F/texture.Width,66F/texture.Height);
+            g.FillPath(brush,capsule);
+          }
         }else g.FillPath(material,capsule);
-        if(texture==null||options.BorderWidth>0)g.DrawPath(edge,capsule);
+        if(texture==null||options.BorderWidth>0&&options.BorderOpacity>0)g.DrawPath(edge,capsule);
       }
-      if(!highContrast&&(texture==null||options.BorderWidth>0&&options.BorderOpacity>0)){
-        // Soft specular rim at the top and a lower reflected contour.
-        using(var glint=new Pen(texture!=null?Color.FromArgb(options.BorderOpacity*255/100,255,255,255):light?Color.FromArgb(220,255,255,255):Color.FromArgb(160,255,255,255),texture!=null?Math.Max(0.1F,options.BorderWidth/10F):1.5F)){
-          glint.StartCap=glint.EndCap=System.Drawing.Drawing2D.LineCap.Round;
-          g.DrawBezier(glint,24,9,95,2,241,2,312,9);
-        }
-        using(var rim=new Pen(texture!=null?Color.FromArgb(options.BorderOpacity*110/100,190,214,242):light?Color.FromArgb(55,88,105,126):Color.FromArgb(65,190,214,242),texture!=null?Math.Max(0.1F,options.BorderWidth/20F):1F))
-          g.DrawBezier(rim,30,68,107,73,229,73,306,68);
-      }
-      var iconRect=new RectangleF(15,13,50,50);
-      using(var iconShape=Round(iconRect,25))
-      using(var iconBg=new System.Drawing.Drawing2D.LinearGradientBrush(iconRect,
-        highContrast?SystemColors.Control:acrylic||texture!=null?Color.FromArgb(80,255,255,255):light?Color.FromArgb(242,246,251):Color.FromArgb(109,117,131),
-        highContrast?SystemColors.Control:acrylic||texture!=null?Color.FromArgb(35,255,255,255):light?Color.FromArgb(213,222,233):Color.FromArgb(58,63,74),90F))
-      using(var iconEdge=new Pen(highContrast?SystemColors.WindowText:outline,1F)){
-        g.FillPath(iconBg,iconShape);g.DrawPath(iconEdge,iconShape);
-      }
-      using(var pen=new Pen(ForeColor,1.9F)){
+      // Simple sun glyph, no inner plastic-looking ring or duplicated highlight.
+      using(var pen=new Pen(ForeColor,1.7F)){
         pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
-        g.DrawEllipse(pen,32.5F,30.5F,15,15);
+        g.DrawEllipse(pen,27,25,16,16);
         for(int i=0;i<8;i++){
           double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
-          g.DrawLine(pen,40+x*11,38+y*11,40+x*15,38+y*15);
+          g.DrawLine(pen,35+x*11,33+y*11,35+x*14,33+y*14);
         }
       }
       using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
       using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center})
       using(var ink=new SolidBrush(ForeColor)){
         if(percent<0){
-          // A successful adjustment with no readback gets text, never a fictitious bar.
-          g.DrawString(limited?"已達亮度界限":"亮度已調整",labelFont,ink,new RectangleF(81,17,233,42),titleFormat);
+          if(pendingReadback){
+            g.DrawString("已送出亮度調整",labelFont,ink,new RectangleF(62,9,235,25),titleFormat);
+            g.DrawString("等待螢幕回報，尚未確認",labelFont,ink,new RectangleF(62,31,235,24),titleFormat);
+          }else g.DrawString(limited?"已達亮度界限":"亮度已調整",labelFont,ink,new RectangleF(62,12,235,42),titleFormat);
         }else{
-          g.DrawString(preview?"亮度預覽":"亮度",labelFont,ink,new RectangleF(81,12,110,26),titleFormat);
-          g.DrawString(percent+"%",valueFont,ink,new RectangleF(190,10,120,29),rightFormat);
-          var bar=new RectangleF(82,47,228,12);
-          using(var shape=Round(bar,6))
+          g.DrawString(preview?"亮度預覽":"亮度",labelFont,ink,new RectangleF(62,9,135,23),titleFormat);
+          g.DrawString(percent+"%",valueFont,ink,new RectangleF(190,6,105,27),rightFormat);
+          var bar=new RectangleF(64,40,229,10);
+          using(var shape=Round(bar,5))
           using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
           float width=bar.Width*Math.Max(0,Math.Min(100,shownLevel))/100F;
           if(width>0){
             var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
-            using(var shape=Round(progress,6))
-            using(var brush=new System.Drawing.Drawing2D.LinearGradientBrush(progress,filled,
-              highContrast?filled:light?Color.FromArgb(72,95,122):Color.FromArgb(180,201,229),90F))
-              g.FillPath(brush,shape);
+            using(var shape=Round(progress,5))
+            using(var brush=new SolidBrush(filled))g.FillPath(brush,shape);
           }
         }
       }
     }
-    public void Present(int readback,bool atLimit,Rectangle area){PresentCore(readback,atLimit,area,false);}
-    public void Preview(Rectangle area){PresentCore(65,false,area,true);}
-    void PresentCore(int readback,bool atLimit,Rectangle area,bool isPreview){
+    // Synthetic texture preview is used for pixel-alpha regression; it
+    // displays artwork only and never reads the desktop or sets hardware.
+    public void PreviewTexture(Bitmap texture,Rectangle area){
+      Dismiss();ReadTheme();preview=true;pendingReadback=false;percent=65;fromLevel=shownLevel=65;
+      Location=new Point(Math.Max(area.Left,area.Left+(area.Width-Width)/2),Math.Max(area.Top,area.Bottom-Height-36));
+      opticalTexture=(Bitmap)texture.Clone();opticalBounds=Bounds;opticalLight=light;
+      ShowPrepared();
+    }
+    public void Present(int readback,bool atLimit,Rectangle area){PresentCore(readback,atLimit,area,false,false);}
+    public void PresentUnconfirmed(Rectangle area){PresentCore(-1,false,area,false,true);}
+    public void Preview(Rectangle area){PresentCore(65,false,area,true,false);}
+    void PresentCore(int readback,bool atLimit,Rectangle area,bool isPreview,bool isPending){
       bool wasVisible=Visible;
-      ReadTheme();preview=isPreview;
+      ReadTheme();preview=isPreview;pendingReadback=isPending;
       int previous=percent;percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;
       fromLevel=wasVisible&&previous>=0&&percent>=0?shownLevel:percent;
       shownLevel=animate?fromLevel:percent;
@@ -1837,9 +1912,9 @@ namespace KeySwitch21 {
       }
       ShowPrepared();
     }
-    public void Dismiss(){if(timer!=null)timer.Stop();Hide();ResetOptics();ReleaseGlassSurface();}
+    public void Dismiss(){if(timer!=null)timer.Stop();Hide();DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
     protected override void Dispose(bool disposing){
-      if(disposing){ResetOptics();timer.Dispose();ReleaseGlassSurface();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
+      if(disposing){DisablePixelGlass();ResetOptics();timer.Dispose();ReleaseGlassSurface();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
       base.Dispose(disposing);
     }
   }
@@ -2261,9 +2336,12 @@ namespace KeySwitch21 {
     }
     // Brightness actions are requested explicitly. Keep native IO off the UI thread,
     // never make an arbitrary multi-monitor DDC write, and never retry after an uncertain write.
-    const int BrightUnavailable=0,BrightApplied=1,BrightFailed=2,BrightLimit=3,BrightAmbiguous=4,BrightCancelled=5;
+    const int BrightUnavailable=0,BrightApplied=1,BrightFailed=2,BrightLimit=3,BrightAmbiguous=4,BrightCancelled=5,BrightPending=6;
     const int WM_BRIGHTNESS_RESULT=0x8044;
     int brightnessGeneration,brightnessBusy;
+    int lastBrightnessWarning=-1;
+    long lastBrightnessWarningAt;
+    readonly Stopwatch brightnessNoticeClock=Stopwatch.StartNew();
     Rectangle brightnessArea;
     static BrightnessOverlay brightnessOverlay;
     [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wparam,IntPtr lparam);
@@ -2301,78 +2379,132 @@ namespace KeySwitch21 {
     }
     public static int PackBrightnessResult(int status,int percent){return (status&255)|((percent>=0&&percent<=100?percent+1:0)<<8);}
     public static int BrightnessResultPercent(int packed){int p=(packed>>8)&255;return p>=1&&p<=101?p-1:-1;}
-    static int TryWmiBrightness(int delta,Func<bool> activeRequest,out int percent){
-      percent=-1;int count=0;
-      bool attempted=false,changed=false,atLimit=false;
-      try {
-        var scope=new ManagementScope(@"root\WMI");
-        var options=new System.Management.EnumerationOptions();options.Timeout=TimeSpan.FromSeconds(3);
-        using(var query=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightness WHERE Active=TRUE"),options))
-        using(var results=query.Get()) foreach(ManagementObject monitor in results) using(monitor){
-          string id=Convert.ToString(monitor["InstanceName"]);
-          if(String.IsNullOrEmpty(id)||monitor["CurrentBrightness"]==null)continue;
-          int current=Convert.ToInt32(monitor["CurrentBrightness"]);
-          if(current<0||current>100)continue;
-          int value=Math.Max(5,Math.Min(100,current+delta));
-          if(delta<0&&current<=5)value=current;
-          using(var methods=new ManagementObjectSearcher(scope,new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE"),options))
-          using(var endpoints=methods.Get()) foreach(ManagementObject endpoint in endpoints) using(endpoint){
-            if(!String.Equals(id,Convert.ToString(endpoint["InstanceName"]),StringComparison.OrdinalIgnoreCase))continue;
-            if(value==current){atLimit=true;count++;percent=count==1?current:-1;break;}
-            if(!activeRequest())return BrightCancelled;
-            using(var args=endpoint.GetMethodParameters("WmiSetBrightness")){
-              args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
-              attempted=true;
-              using(var result=endpoint.InvokeMethod("WmiSetBrightness",args,new InvokeMethodOptions(null,TimeSpan.FromSeconds(3)))){
-                if(result==null||result["ReturnValue"]==null||Convert.ToUInt32(result["ReturnValue"])!=0)return BrightFailed;
-                changed=true;
-              }
-              // WMI setters can return before a panel settles. Show the measured value
-              // only when the same active endpoint reports the requested direction.
-              count++;int measured=-1;
-              try{
-                if(activeRequest()){
-                  monitor.Options.Timeout=TimeSpan.FromSeconds(2);
-                  for(int attempt=0;attempt<2&&activeRequest();attempt++){
-                    if(attempt>0)System.Threading.Thread.Sleep(80);
-                    monitor.Get();
-                    object raw=monitor["CurrentBrightness"];
-                    int after=raw==null?-1:Convert.ToInt32(raw);
-                    if(after>=0&&after<=100&&(delta>0?after>current:after<current)){measured=after;break;}
-                  }
-                }
-              }catch{}
-              percent=count==1?measured:-1;
-            }
-            break;
-          }
+    // WMI exposes the supported levels. Never send a value between advertised
+    // levels, and never brighten in response to a down gesture.
+    public static int ChooseWmiLevel(int current,int delta,byte[] advertised){
+      if(current<0||current>100||delta==0)return current;
+      if(delta<0&&current<=5)return current;
+      int target=Math.Max(5,Math.Min(100,current+delta));
+      if(advertised==null||advertised.Length==0)return target;
+      int best=current,bestDistance=Int32.MaxValue;
+      foreach(byte level in advertised){
+        if(level<5||level>100||(delta>0?level<=current:level>=current))continue;
+        int distance=Math.Abs(level-target);
+        if(distance<bestDistance||(distance==bestDistance&&Math.Abs(level-current)<Math.Abs(best-current))){
+          best=level;bestDistance=distance;
         }
-        return changed?BrightApplied:atLimit?BrightLimit:BrightUnavailable;
-      }catch{return attempted?BrightFailed:BrightUnavailable;}
+      }
+      return best;
+    }
+    public static bool BrightnessDirectionChanged(long before,long actual,int delta){
+      return delta>0?actual>before:delta<0&&actual<before;
+    }
+    public static int BrightnessWriteOutcome(bool accepted,bool confirmed){
+      return confirmed?BrightApplied:accepted?BrightPending:BrightFailed;
+    }
+    public static bool BrightnessWarningDue(int current,int previous,long ageMs){
+      return current!=previous||ageMs>=12000;
+    }
+    sealed class WmiPanel {internal string Id;internal int Current;internal byte[] Levels;}
+    static ManagementObjectSearcher BrightnessQuery(ManagementScope scope,string query,int timeout){
+      var options=new System.Management.EnumerationOptions();options.Timeout=TimeSpan.FromMilliseconds(timeout);
+      return new ManagementObjectSearcher(scope,new ObjectQuery(query),options);
+    }
+    static int ReadWmiPanel(ManagementScope scope,string id){
+      using(var query=BrightnessQuery(scope,"SELECT * FROM WmiMonitorBrightness WHERE Active=TRUE",700))
+      using(var results=query.Get())foreach(ManagementObject monitor in results)using(monitor){
+        if(String.Equals(id,Convert.ToString(monitor["InstanceName"]),StringComparison.OrdinalIgnoreCase)){
+          object raw=monitor["CurrentBrightness"];int value=raw==null?-1:Convert.ToInt32(raw);
+          return value>=0&&value<=100?value:-1;
+        }
+      }
+      return -1;
+    }
+    static int TryWmiBrightness(int delta,Func<bool> activeRequest,out int percent){
+      percent=-1;bool attempted=false,accepted=false;
+      try{
+        var scope=new ManagementScope(@"root\WMI");
+        var panels=new List<WmiPanel>();
+        using(var query=BrightnessQuery(scope,"SELECT * FROM WmiMonitorBrightness WHERE Active=TRUE",2000))
+        using(var results=query.Get())foreach(ManagementObject monitor in results)using(monitor){
+          string id=Convert.ToString(monitor["InstanceName"]);object raw=monitor["CurrentBrightness"];
+          if(String.IsNullOrEmpty(id)||raw==null)continue;
+          int current=Convert.ToInt32(raw);if(current<0||current>100)continue;
+          byte[] levels=null;try{levels=monitor["Level"] as byte[];}catch{}
+          panels.Add(new WmiPanel{Id=id,Current=current,Levels=levels});
+        }
+        if(panels.Count==0)return BrightUnavailable;
+        if(panels.Count!=1)return BrightAmbiguous; // do not change two built-in panels arbitrarily
+        WmiPanel panel=panels[0];int value=ChooseWmiLevel(panel.Current,delta,panel.Levels);
+        if(value==panel.Current){percent=panel.Current;return BrightLimit;}
+        // Ensure exactly one matching endpoint before the single write.
+        ManagementObject target=null;int matches=0;
+        try{
+          using(var methods=BrightnessQuery(scope,"SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE",2000))
+          using(var endpoints=methods.Get())foreach(ManagementObject endpoint in endpoints){
+            if(String.Equals(panel.Id,Convert.ToString(endpoint["InstanceName"]),StringComparison.OrdinalIgnoreCase)){
+              matches++;
+              if(target==null)target=endpoint;else endpoint.Dispose();
+            }else endpoint.Dispose();
+          }
+          if(matches!=1)return matches==0?BrightUnavailable:BrightAmbiguous;
+          if(!activeRequest())return BrightCancelled;
+          using(var args=target.GetMethodParameters("WmiSetBrightness")){
+            args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
+            attempted=true;
+            try{
+              using(var result=target.InvokeMethod("WmiSetBrightness",args,new InvokeMethodOptions(null,TimeSpan.FromSeconds(3)))){
+                accepted=result!=null&&result["ReturnValue"]!=null&&Convert.ToUInt32(result["ReturnValue"])==0;
+              }
+            }catch{} // even if the provider reports failure, it may have applied the single write
+          }
+        }finally{if(target!=null)target.Dispose();}
+        // Read the SAME active panel afresh; no second write and no provider switch.
+        var elapsed=Stopwatch.StartNew();
+        foreach(int delay in new[]{0,120,250,350}){
+          if(!activeRequest())return BrightCancelled;
+          if(elapsed.ElapsedMilliseconds>1000)break;
+          if(delay>0)System.Threading.Thread.Sleep(delay);
+          if(!activeRequest())return BrightCancelled;
+          try{
+            int after=ReadWmiPanel(scope,panel.Id);
+            if(after>=0&&BrightnessDirectionChanged(panel.Current,after,delta)){percent=after;return BrightApplied;}
+          }catch{}
+        }
+        return BrightnessWriteOutcome(accepted,false);
+      }catch{return attempted?BrightnessWriteOutcome(accepted,false):BrightUnavailable;}
     }
     static int TryDdcBrightness(IntPtr logicalMonitor,int delta,Func<bool> activeRequest,out int percent){
       percent=-1;
       if(logicalMonitor==IntPtr.Zero)return BrightUnavailable;
-      PhysicalMonitor[] physical=new PhysicalMonitor[1];bool attempted=false;
+      PhysicalMonitor[] physical=new PhysicalMonitor[1];bool attempted=false,accepted=false;
       try{
         uint count,capabilities,temperatures,min,current,max;
         if(!GetNumberOfPhysicalMonitorsFromHMONITOR(logicalMonitor,out count)||count!=1)return count>1?BrightAmbiguous:BrightUnavailable;
         if(!GetPhysicalMonitorsFromHMONITOR(logicalMonitor,1,physical)||physical[0].Handle==IntPtr.Zero)return BrightUnavailable;
         IntPtr handle=physical[0].Handle;
-        // Only the high-level brightness function, on an explicitly advertised capable display.
         if(!GetMonitorCapabilities(handle,out capabilities,out temperatures)||(capabilities&2)==0)return BrightUnavailable;
         if(!GetMonitorBrightness(handle,out min,out current,out max)||min>=max||current<min||current>max)return BrightUnavailable;
         uint next=BrightnessStep(min,current,max,delta);
         if(next==current){percent=BrightnessPercentage(min,current,max);return BrightLimit;}
         if(!activeRequest())return BrightCancelled;
         attempted=true;
-        if(!SetMonitorBrightness(handle,next))return BrightFailed;
-        uint afterMin,after,afterMax;
-        if(!GetMonitorBrightness(handle,out afterMin,out after,out afterMax)||afterMin!=min||afterMax!=max||after<min||after>max)return BrightFailed;
-        bool applied=delta>0?after>current:after<current;
-        if(applied)percent=BrightnessPercentage(min,after,max);
-        return applied?BrightApplied:BrightFailed;
-      }catch{return attempted?BrightFailed:BrightUnavailable;}
+        try{accepted=SetMonitorBrightness(handle,next);}catch{}
+        var elapsed=Stopwatch.StartNew();
+        foreach(int delay in new[]{0,120,250,350}){
+          if(!activeRequest())return BrightCancelled;
+          if(elapsed.ElapsedMilliseconds>1000)break;
+          if(delay>0)System.Threading.Thread.Sleep(delay);
+          if(!activeRequest())return BrightCancelled;
+          uint afterMin,after,afterMax;
+          try{
+            if(GetMonitorBrightness(handle,out afterMin,out after,out afterMax)&&afterMin==min&&afterMax==max&&after>=min&&after<=max&&BrightnessDirectionChanged(current,after,delta)){
+              percent=BrightnessPercentage(min,after,max);return BrightApplied;
+            }
+          }catch{}
+        }
+        return BrightnessWriteOutcome(accepted,false);
+      }catch{return attempted?BrightnessWriteOutcome(accepted,false):BrightUnavailable;}
       finally{if(physical[0].Handle!=IntPtr.Zero){try{DestroyPhysicalMonitor(physical[0].Handle);}catch{}}}
     }
     void ChangeBrightness(int delta,bool externalOnly=false){
@@ -2407,19 +2539,25 @@ namespace KeySwitch21 {
     void ShowBrightnessResult(int packed){
       int result=packed&255;
       if(result==BrightCancelled)return;
-      if(result==BrightApplied||result==BrightLimit){
+      if(result==BrightApplied||result==BrightLimit||result==BrightPending){
+        if(result!=BrightPending)lastBrightnessWarning=-1;
         try{
           if(brightnessOverlay==null||brightnessOverlay.IsDisposed)brightnessOverlay=new BrightnessOverlay();
           Rectangle area=brightnessArea.Width>0?brightnessArea:Screen.FromPoint(Cursor.Position).WorkingArea;
           brightnessOverlay.SetGlassOptions(BrightnessGlassOptions);
-          brightnessOverlay.Present(BrightnessResultPercent(packed),result==BrightLimit,area);
+          if(result==BrightPending)brightnessOverlay.PresentUnconfirmed(area);
+          else brightnessOverlay.Present(BrightnessResultPercent(packed),result==BrightLimit,area);
         }catch{}
         return;
       }
       HideBrightnessOverlay();
-      if(result==BrightAmbiguous){ShowDeviceFeedback("亮度","請選擇螢幕","多螢幕時可設定外接亮度（游標所在），不會任意更動其他螢幕。");return;}
-      if(result==BrightFailed){ShowDeviceFeedback("亮度","調整結果未確認","請確認 Windows 亮度滑桿或螢幕 DDC/CI 設定。");return;}
-      ShowDeviceFeedback("亮度","這個螢幕未提供亮度控制","內建螢幕請檢查顯示驅動；外接螢幕請確認 DDC/CI 已開啟。");
+      long now=brightnessNoticeClock.ElapsedMilliseconds;
+      if(!BrightnessWarningDue(result,lastBrightnessWarning,now-lastBrightnessWarningAt))return;
+      lastBrightnessWarning=result;lastBrightnessWarningAt=now;
+      Action openDisplay=delegate{try{Process.Start("ms-settings:display");}catch{}};
+      if(result==BrightAmbiguous){ShowDeviceFeedback("亮度","請選擇螢幕","有多個可能的亮度端點。外接螢幕可使用游標所在的亮度動作。",openDisplay,null);return;}
+      if(result==BrightFailed){ShowDeviceFeedback("亮度","螢幕未確認亮度調整","請點通知開啟 Windows 顯示設定。若仍無法調光，請檢查顯示驅動或 DDC/CI。",openDisplay,null);return;}
+      ShowDeviceFeedback("亮度","這個螢幕未提供亮度控制","點通知開啟顯示設定；外接螢幕請確認 DDC/CI 已開啟。",openDisplay,null);
     }
     void RunAction(string action) {
       string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
@@ -4410,7 +4548,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.9 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.10 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4457,7 +4595,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.9 Beta'
+    'LAYR 4.1.10 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -4603,7 +4741,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.9'){
+    if($latest -gt [version]'4.1.10'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

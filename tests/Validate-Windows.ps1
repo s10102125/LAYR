@@ -208,6 +208,22 @@ $brightnessCases=@(
 foreach($case in $brightnessCases){
   if([KeySwitch21.HotkeyWindow]::BrightnessStep($case[0],$case[1],$case[2],$case[3]) -ne $case[4]){throw ('Brightness step regression: '+($case -join ','))}
 }
+$levels=[byte[]]@(0,25,50,75,100)
+foreach($case in @(@(50,-10,25),@(50,10,75),@(25,-10,25),@(100,10,100),@(0,10,25),@(65,-10,50))){
+  if([KeySwitch21.HotkeyWindow]::ChooseWmiLevel($case[0],$case[1],$levels) -ne $case[2]){throw 'WMI advertised brightness level regression'}
+}
+if([KeySwitch21.HotkeyWindow]::ChooseWmiLevel(6,-10,$null) -ne 5 -or [KeySwitch21.HotkeyWindow]::ChooseWmiLevel(2,-10,$null) -ne 2 -or
+   [KeySwitch21.HotkeyWindow]::ChooseWmiLevel(50,10,[byte[]]@(0,50,60,150,100)) -ne 60){throw 'WMI brightness safety floor or level range regression'}
+foreach($bits in 0..3){
+  $accepted=($bits -band 1) -ne 0;$confirmed=($bits -band 2) -ne 0
+  $expected=if($confirmed){1}elseif($accepted){6}else{2}
+  if([KeySwitch21.HotkeyWindow]::BrightnessWriteOutcome($accepted,$confirmed) -ne $expected){throw 'Brightness command versus readback classification regression'}
+}
+if(![KeySwitch21.HotkeyWindow]::BrightnessDirectionChanged(40,41,10) -or ![KeySwitch21.HotkeyWindow]::BrightnessDirectionChanged(40,35,-10) -or
+   [KeySwitch21.HotkeyWindow]::BrightnessDirectionChanged(40,40,10) -or [KeySwitch21.HotkeyWindow]::BrightnessDirectionChanged(40,45,-10)){throw 'Brightness readback direction regression'}
+if([KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(6,1,$true) -or [KeySwitch21.HotkeyWindow]::BrightnessWarningDue(2,2,100) -or
+   ![KeySwitch21.HotkeyWindow]::BrightnessWarningDue(2,2,12000) -or ![KeySwitch21.HotkeyWindow]::BrightnessWarningDue(4,2,100)){throw 'Brightness no-second-write or warning dedup gate regression'}
+Write-Host 'WMI supported levels, readback direction, accepted-pending/rejected separation and warning dedup passed (no hardware write).'
 if(![KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,1,$false) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,2,$false) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(2,1,$false) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(1,1,$false) -or ![KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,2,$true) -or [KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(2,2,$true)){throw 'Unsafe brightness fallback policy'}
 foreach($action in @('BrightnessExternalUp','BrightnessExternalDown')){
   if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 172 0 $action)))){throw 'External brightness shortcut rejected'}
@@ -785,6 +801,8 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         }finally{$material.Dispose();$solid.Dispose()}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
+        $overlay.PresentUnconfirmed($area)
+        if(!$overlay.Visible -or !$overlay.PendingReadback -or $overlay.CurrentPercent -ne -1){throw 'Pending brightness reported false success or percentage'}
         $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
         Write-Host 'Glass brightness capsule, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
       }finally{$overlay.Dispose()}
@@ -829,6 +847,26 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         if(!$different){throw 'Interior blur did not alter texture'}
       }finally{foreach($image in @($synthetic,$plain,$bent,$prism,$blurred)){if($image){$image.Dispose()}}}
       Write-Host 'Liquid glass bounded capture policy, opt-in, synthetic refraction, dispersion, blur and setting roundtrip passed (no desktop pixels sampled).'
+      $layerOverlay=New-Object KeySwitch21.BrightnessOverlay
+      $syntheticTexture=[Drawing.Bitmap]::new(316,66,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      $alphaArt=$null
+      try{
+        $paint=[Drawing.Graphics]::FromImage($syntheticTexture);try{$paint.Clear([Drawing.Color]::FromArgb(45,105,140))}finally{$paint.Dispose()}
+        $layerOverlay.SetGlassOptions([KeySwitch21.GlassOptions]::new($true,22,3,2,18,15,51,245))
+        $layerOverlay.PreviewTexture($syntheticTexture,$area)
+        if(!$layerOverlay.Visible -or !$layerOverlay.OpticalTextureActive){throw 'Synthetic optical overlay presentation failed'}
+        $alphaArt=$layerOverlay.RenderOpticalPreview($syntheticTexture)
+        if($alphaArt.GetPixel(0,0).A -ne 0 -or $alphaArt.GetPixel([int]($alphaArt.Width/2),[int]($alphaArt.Height/2)).A -ne 255){throw 'Per-pixel transparent corner or opaque body regression'}
+        $partial=$false
+        for($yy=0;$yy -lt 25;$yy++){for($xx=0;$xx -lt 35;$xx++){if($alphaArt.GetPixel($xx,$yy).A -gt 0 -and $alphaArt.GetPixel($xx,$yy).A -lt 255){$partial=$true}}}
+        if(!$partial){throw 'Optical edge lacks fractional alpha antialiasing'}
+        if($layerOverlay.PixelGlassActive -and $layerOverlay.Region){throw 'Layered optical mode retained jagged region clip'}
+        Write-Host ('Per-pixel optical window composition active: '+$layerOverlay.PixelGlassActive+' (synthetic artwork)')
+        $layerOverlay.Dismiss()
+        if($layerOverlay.Visible -or $layerOverlay.PixelGlassActive -or $layerOverlay.OpticalTextureActive){throw 'Optical layered window or texture survived dismissal'}
+      }finally{if($alphaArt){$alphaArt.Dispose()};$syntheticTexture.Dispose();$layerOverlay.Dispose()}
+      Write-Host 'Single-rim glass surface, transparent alpha corners, fractional edge pixels and teardown passed.'
+
 
       $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
       if(!$quickBrowser.ShortcutsEnabled -or $quickBrowser.ShortcutRules.Count -ne 3 -or !($quickBrowser.ShortcutRules | Where-Object {$_.Key -eq 172 -and $_.Action -eq 'BrightnessDown'})){throw 'BrowserHome quick plan failed or lost Insert pair'}
