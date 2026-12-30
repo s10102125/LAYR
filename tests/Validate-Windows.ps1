@@ -813,7 +813,10 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         if(!$nativeGlass.Visible -or $nativeGlass.CurrentPercent -ne 42){throw 'Native glass/fallback presentation failed'}
         if($nativeGlass.NativeBackdropConfigured -and $nativeGlass.Opacity -ne 1){throw 'Native Acrylic must stay non-layered'}
         Write-Host ('Native DWM Acrylic request configured: '+$nativeGlass.NativeBackdropConfigured+' (actual composition/blur not visually verified)')
-        $nativeGlass.Dismiss();if($nativeGlass.Visible){throw 'Native glass immediate dismissal failed'}
+        if($nativeGlass.MaterialMode -notin @('acrylic-request','translucent-fallback','solid-fallback')){throw 'Native material status inaccurate'}
+        $lastMode=$nativeGlass.MaterialMode
+        $nativeGlass.Dismiss();if($nativeGlass.MaterialMode -ne $lastMode){throw 'Last material diagnostic lost after dismissal'}
+        if($nativeGlass.Visible){throw 'Native glass immediate dismissal failed'}
       }finally{$nativeGlass.Dispose()}
       Write-Host '16-case Acrylic policy, alpha material, native attempt and fallback passed.'
       if(!$sGlass -or [KeySwitch21.GlassOptions]::Default.Optical){throw 'Optical consent or settings entry regression'}
@@ -829,6 +832,10 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       }
       if([KeySwitch21.LiquidGlassMaterial]::CaptureAllowed($true,$true,$false,[Drawing.Rectangle]::new(-1500,100,841,76),$monitorBounds) -or
          [KeySwitch21.LiquidGlassMaterial]::CaptureAllowed($true,$true,$false,[Drawing.Rectangle]::new(-50,100,336,76),$monitorBounds)){throw 'Optical capture exceeded bounded monitor rectangle'}
+      if([KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($false,$true,$false,$sampleBounds,$monitorBounds) -ne 'native-selected' -or
+         [KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($true,$false,$false,$sampleBounds,$monitorBounds) -ne 'transparency-off' -or
+         [KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($true,$true,$true,$sampleBounds,$monitorBounds) -ne 'high-contrast' -or
+         [KeySwitch21.LiquidGlassMaterial]::CaptureBlockReason($true,$true,$false,[Drawing.Rectangle]::new(0,100,336,76),$monitorBounds) -ne 'invalid-area'){throw 'Optical capture reason regression'}
       $synthetic=[Drawing.Bitmap]::new(120,60,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
       $plain=$bent=$prism=$blurred=$null
       try{
@@ -862,10 +869,16 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         if(!$partial){throw 'Optical edge lacks fractional alpha antialiasing'}
         if($layerOverlay.PixelGlassActive -and $layerOverlay.Region){throw 'Layered optical mode retained jagged region clip'}
         Write-Host ('Per-pixel optical window composition active: '+$layerOverlay.PixelGlassActive+' (synthetic artwork)')
+        if($layerOverlay.MaterialMode -ne $(if($layerOverlay.PixelGlassActive){'optical-layered'}else{'optical-region'}) -or $layerOverlay.MaterialReason -ne 'synthetic-demo'){throw 'Optical material diagnostic regression'}
+        $lastMode=$layerOverlay.MaterialMode
         $layerOverlay.Dismiss()
+        if($layerOverlay.MaterialMode -ne $lastMode){throw 'Optical diagnostic lost after dismissal'}
         if($layerOverlay.Visible -or $layerOverlay.PixelGlassActive -or $layerOverlay.OpticalTextureActive){throw 'Optical layered window or texture survived dismissal'}
+        $layerOverlay.DemoOptics($area)
+        if(!$layerOverlay.Visible -or $layerOverlay.CurrentPercent -ne 65 -or $layerOverlay.MaterialReason -ne 'synthetic-demo'){throw 'Generated optical demonstration did not render'}
+        $layerOverlay.Dismiss()
       }finally{if($alphaArt){$alphaArt.Dispose()};$syntheticTexture.Dispose();$layerOverlay.Dispose()}
-      Write-Host 'Single-rim glass surface, transparent alpha corners, fractional edge pixels and teardown passed.'
+      Write-Host 'Single-rim glass surface, transparent alpha corners, fractional edge pixels, real material diagnostics and teardown passed.'
 
 
       $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
