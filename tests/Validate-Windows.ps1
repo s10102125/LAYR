@@ -765,9 +765,19 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $area=New-Object Drawing.Rectangle(0,0,800,600)
         $overlay.Present(57,$false,$area)
         if(!$overlay.Visible -or $overlay.CurrentPercent -ne 57 -or $overlay.ShowInTaskbar -or !$overlay.TopMost){throw 'Brightness overlay presentation failed'}
+        if(!$overlay.Region -or $overlay.Region.IsVisible(0,0) -or !$overlay.Region.IsVisible([int]($overlay.Width/2),[int]($overlay.Height/2))){throw 'Glass brightness capsule region regression'}
+        if([KeySwitch21.BrightnessOverlay]::ProgressAt(20,80,0) -ne 20 -or [KeySwitch21.BrightnessOverlay]::ProgressAt(20,80,180) -ne 80 -or [KeySwitch21.BrightnessOverlay]::ProgressAt(80,-1,90) -ne -1){throw 'Brightness progress animation or unknown-readback regression'}
+        $first=[KeySwitch21.BrightnessOverlay]::ProgressAt(20,80,90)
+        if($first -le 20 -or $first -ge 80){throw 'Brightness progress interpolation regression'}
+        $glass=New-Object Drawing.Bitmap($overlay.Width,$overlay.Height)
+        try{
+          $overlay.DrawToBitmap($glass,(New-Object Drawing.Rectangle(0,0,$overlay.Width,$overlay.Height)))
+          if($glass.GetPixel([int]($glass.Width/2),12).ToArgb() -eq $glass.GetPixel([int]($glass.Width/2),[int]($glass.Height-12)).ToArgb() -and ![Windows.Forms.SystemInformation]::HighContrast){throw 'Glass brightness material did not render'}
+        }finally{$glass.Dispose()}
         $overlay.Present(-1,$false,$area)
         if($overlay.CurrentPercent -ne -1){throw 'Brightness overlay fabricated percentage'}
         $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
+        Write-Host 'Glass brightness capsule, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
       }finally{$overlay.Dispose()}
       $quickBrowser=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
       if(!$quickBrowser.ShortcutsEnabled -or $quickBrowser.ShortcutRules.Count -ne 3 -or !($quickBrowser.ShortcutRules | Where-Object {$_.Key -eq 172 -and $_.Action -eq 'BrightnessDown'})){throw 'BrowserHome quick plan failed or lost Insert pair'}

@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.6 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.7 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.6 Beta' 500 29 126 26
+$ver=Label '4.1.7 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1359,47 +1359,163 @@ namespace KeySwitch21 {
       owner=null;tray=null;
     }
   }
-  // A non-interactive, non-activating brightness indicator; not a Windows shell slider.
-  // The bar uses read-back data only, never a guessed target value.
+  // Liquid-glass-inspired, translucent brightness OSD. No desktop capture,
+  // private shell APIs, keyboard hooks, or guessed brightness readback.
   public sealed class BrightnessOverlay : Form {
+    const int HoldMs=1800,EnterMs=150,ExitMs=180,SlideMs=180;
     readonly System.Windows.Forms.Timer timer;
+    readonly Font labelFont,valueFont;
+    readonly Stopwatch motion=Stopwatch.StartNew();
+    long presentedAt,transitionAt;
+    float fromLevel,shownLevel;
     int percent=-1;
-    bool limited;
+    bool limited,light,highContrast,animate;
+    Region glassRegion;
     public int CurrentPercent {get{return percent;}}
     public BrightnessOverlay(){
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
-      ClientSize=new Size(308,72);BackColor=Color.FromArgb(31,31,33);ForeColor=Color.White;
-      DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);Opacity=0.96;
-      timer=new System.Windows.Forms.Timer();timer.Interval=1800;timer.Tick+=delegate{Dismiss();};
+      ClientSize=new Size(336,76);BackColor=Color.FromArgb(31,33,38);
+      DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);
+      labelFont=new Font("Microsoft JhengHei UI",13.5F,FontStyle.Regular,GraphicsUnit.Pixel);
+      valueFont=new Font("Segoe UI",20F,FontStyle.Bold,GraphicsUnit.Pixel);
+      timer=new System.Windows.Forms.Timer();timer.Interval=16;timer.Tick+=delegate{Advance();};
+      SetGlassRegion();
     }
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80|0x20;return p;}}
     protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}base.WndProc(ref m);}
+    static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF rect,float radius){
+      var path=new System.Drawing.Drawing2D.GraphicsPath();
+      float d=Math.Min(radius*2,Math.Min(rect.Width,rect.Height));
+      if(d<=0){path.AddRectangle(rect);return path;}
+      path.AddArc(rect.Left,rect.Top,d,d,180,90);
+      path.AddArc(rect.Right-d,rect.Top,d,d,270,90);
+      path.AddArc(rect.Right-d,rect.Bottom-d,d,d,0,90);
+      path.AddArc(rect.Left,rect.Bottom-d,d,d,90,90);
+      path.CloseFigure();return path;
+    }
+    void SetGlassRegion(){
+      if(ClientSize.Width<=2||ClientSize.Height<=2)return;
+      using(var path=Round(new RectangleF(0,0,ClientSize.Width,ClientSize.Height),ClientSize.Height*0.43F)){
+        Region next=new Region(path);Region previous=glassRegion;
+        Region=next;glassRegion=next;if(previous!=null)previous.Dispose();
+      }
+    }
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SetGlassRegion();}
+    void ReadTheme(){
+      highContrast=SystemInformation.HighContrast;
+      animate=!highContrast&&SystemInformation.IsMenuAnimationEnabled;
+      light=false;
+      try{
+        object v=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",0);
+        light=v is int&&(int)v!=0;
+      }catch{}
+      BackColor=highContrast?SystemColors.Window:light?Color.FromArgb(238,242,247):Color.FromArgb(31,33,38);
+      ForeColor=highContrast?SystemColors.WindowText:light?Color.FromArgb(21,30,42):Color.FromArgb(249,250,252);
+    }
+    static float Ease(float t){t=Math.Max(0,Math.Min(1,t));return 1-(1-t)*(1-t)*(1-t);}
+    public static float ProgressAt(float start,int target,long elapsed){
+      if(target<0)return -1;
+      start=Math.Max(0,Math.Min(100,start));target=Math.Max(0,Math.Min(100,target));
+      return start+(target-start)*Ease(elapsed/(float)SlideMs);
+    }
+    static double GlassOpacity(bool lightTheme){return lightTheme?0.95:0.93;}
+    void Advance(){
+      long now=motion.ElapsedMilliseconds,age=now-presentedAt;
+      if(age>=HoldMs+ExitMs){Dismiss();return;}
+      if(percent>=0)shownLevel=animate?ProgressAt(fromLevel,percent,now-transitionAt):percent;
+      double target=highContrast?1:GlassOpacity(light);
+      if(animate){
+        double alpha=age<EnterMs?0.80+(target-0.80)*Ease(age/(float)EnterMs):target;
+        if(age>=HoldMs)alpha=Math.Max(0.05,target*(1-(age-HoldMs)/(double)ExitMs));
+        if(Math.Abs(Opacity-alpha)>0.01)Opacity=alpha;
+      }else if(Math.Abs(Opacity-target)>0.01)Opacity=target;
+      Invalidate();
+    }
     protected override void OnPaint(PaintEventArgs e){
       base.OnPaint(e);
-      Graphics g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-      int pad=18, cy=ClientSize.Height/2-1;
-      using(var pen=new Pen(ForeColor,1.8F)){
-        g.DrawEllipse(pen,pad+5,cy-7,14,14);
-        for(int i=0;i<8;i++){double a=i*Math.PI/4;float x=pad+12,y=cy;g.DrawLine(pen,x+(float)Math.Cos(a)*10,y+(float)Math.Sin(a)*10,x+(float)Math.Cos(a)*13,y+(float)Math.Sin(a)*13);}
+      Graphics g=e.Graphics;
+      g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+      g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+      float sx=ClientSize.Width/336F, sy=ClientSize.Height/76F;
+      g.ScaleTransform(sx,sy);
+      var body=new RectangleF(0.9F,0.9F,334.2F,74.2F);
+      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(252,254,255):Color.FromArgb(66,70,79);
+      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(222,228,236):Color.FromArgb(24,27,34);
+      Color outline=highContrast?SystemColors.WindowText:light?Color.FromArgb(170,255,255,255):Color.FromArgb(125,236,243,255);
+      Color track=highContrast?SystemColors.Control:light?Color.FromArgb(190,199,211):Color.FromArgb(83,89,100);
+      Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(42,58,78):Color.FromArgb(242,247,255);
+      using(var capsule=Round(body,32))
+      using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F))
+      using(var edge=new Pen(outline,1.4F)){
+        g.FillPath(material,capsule);g.DrawPath(edge,capsule);
       }
-      int left=pad+33,right=ClientSize.Width-pad;
-      string label=percent>=0?"亮度 "+percent+"%":limited?"已達亮度界限":"亮度已調整";
-      TextRenderer.DrawText(g,label,Font,new Rectangle(left,12,right-left,23),ForeColor,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-      if(percent>=0){
-        int w=right-left;
-        using(var track=new SolidBrush(Color.FromArgb(89,89,94)))g.FillRectangle(track,left,42,w,6);
-        using(var fill=new SolidBrush(Color.FromArgb(245,245,245)))g.FillRectangle(fill,left,42,(int)Math.Round(w*percent/100.0),6);
+      if(!highContrast){
+        // Soft specular rim at the top and a lower reflected contour.
+        using(var glint=new Pen(light?Color.FromArgb(220,255,255,255):Color.FromArgb(160,255,255,255),1.5F)){
+          glint.StartCap=glint.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+          g.DrawBezier(glint,24,9,95,2,241,2,312,9);
+        }
+        using(var rim=new Pen(light?Color.FromArgb(55,88,105,126):Color.FromArgb(65,190,214,242),1F))
+          g.DrawBezier(rim,30,68,107,73,229,73,306,68);
+      }
+      var iconRect=new RectangleF(15,13,50,50);
+      using(var iconShape=Round(iconRect,25))
+      using(var iconBg=new System.Drawing.Drawing2D.LinearGradientBrush(iconRect,
+        highContrast?SystemColors.Control:light?Color.FromArgb(242,246,251):Color.FromArgb(109,117,131),
+        highContrast?SystemColors.Control:light?Color.FromArgb(213,222,233):Color.FromArgb(58,63,74),90F))
+      using(var iconEdge=new Pen(highContrast?SystemColors.WindowText:outline,1F)){
+        g.FillPath(iconBg,iconShape);g.DrawPath(iconEdge,iconShape);
+      }
+      using(var pen=new Pen(ForeColor,1.9F)){
+        pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+        g.DrawEllipse(pen,32.5F,30.5F,15,15);
+        for(int i=0;i<8;i++){
+          double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
+          g.DrawLine(pen,40+x*11,38+y*11,40+x*15,38+y*15);
+        }
+      }
+      using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
+      using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center})
+      using(var ink=new SolidBrush(ForeColor)){
+        if(percent<0){
+          // A successful adjustment with no readback gets text, never a fictitious bar.
+          g.DrawString(limited?"已達亮度界限":"亮度已調整",labelFont,ink,new RectangleF(81,17,233,42),titleFormat);
+        }else{
+          g.DrawString("亮度",labelFont,ink,new RectangleF(81,12,110,26),titleFormat);
+          g.DrawString(percent+"%",valueFont,ink,new RectangleF(190,10,120,29),rightFormat);
+          var bar=new RectangleF(82,47,228,12);
+          using(var shape=Round(bar,6))
+          using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
+          float width=bar.Width*Math.Max(0,Math.Min(100,shownLevel))/100F;
+          if(width>0){
+            var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
+            using(var shape=Round(progress,6))
+            using(var brush=new System.Drawing.Drawing2D.LinearGradientBrush(progress,filled,
+              highContrast?filled:light?Color.FromArgb(72,95,122):Color.FromArgb(180,201,229),90F))
+              g.FillPath(brush,shape);
+          }
+        }
       }
     }
     public void Present(int readback,bool atLimit,Rectangle area){
-      percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;
+      bool wasVisible=Visible;
+      ReadTheme();
+      int previous=percent;percent=readback>=0&&readback<=100?readback:-1;limited=atLimit;
+      fromLevel=wasVisible&&previous>=0&&percent>=0?shownLevel:percent;
+      shownLevel=animate?fromLevel:percent;
+      presentedAt=transitionAt=motion.ElapsedMilliseconds;
+      // The active monitor work area constrains position even with negative coordinates.
       Location=new Point(Math.Max(area.Left,area.Left+(area.Width-Width)/2),Math.Max(area.Top,area.Bottom-Height-36));
-      Invalidate();if(!Visible)Show();timer.Stop();timer.Start();
+      Opacity=highContrast?1:wasVisible||!animate?GlassOpacity(light):0.80;
+      Invalidate();if(!wasVisible)Show();timer.Stop();timer.Start();
     }
     public void Dismiss(){timer.Stop();Hide();}
-    protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){
+      if(disposing){timer.Dispose();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
+      base.Dispose(disposing);
+    }
   }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
     const int WM_HOTKEY=0x0312;
@@ -3955,7 +4071,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.6 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.7 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4002,7 +4118,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.6 Beta'
+    'LAYR 4.1.7 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -4092,7 +4208,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.6'){
+    if($latest -gt [version]'4.1.7'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
