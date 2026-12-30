@@ -135,6 +135,18 @@ function Resolve-SetupPair($devices,$settings){
   elseif($a -and $b){$state='Ready'}
   [pscustomobject]@{Internal=$internal;External=$external;InternalId=$a;ExternalId=$b;State=$state}
 }
+function Home-ShortcutState([bool]$available,[bool]$editing,[int]$wanted,[bool]$failed,[bool]$english){
+  if(!$available){if($english){return 'Unavailable'};return '模組不可用'}
+  if($wanted -eq -2){if($english){return 'Emergency paused'};return '緊急暫停'}
+  if($editing){if($english){return 'Paused while editing'};return '編輯期間暫停'}
+  switch($wanted){
+    0{if($english){return 'Off'};return '已關閉'}
+    1{if($failed){if($english){return 'Activation failed; paused'};return '啟用失敗・已暫停'};if($english){return 'Active'};return '已啟用'}
+    2{if($english){return 'Paused; waiting for specified keyboard'};return '暫停・等待指定外接鍵盤'}
+    3{if($english){return 'Paused; waiting for auto-profile'};return '暫停・等待自動設定檔'}
+    default{if($english){return 'Checking connection…'};return '正在確認連線…'}
+  }
+}
 function Home-Action([string]$view,[bool]$hasInternal,[bool]$hasExternal,[bool]$driver,[string]$scanState){
   if($view -ne 'Ready'){return 'Wait'}
   if($hasInternal -and $hasExternal){if($driver){return 'Enable'}else{return 'Driver'}}
@@ -426,7 +438,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.12 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.13 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +492,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.12 Beta' 500 29 126 26
+$ver=Label '4.1.13 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -502,6 +514,9 @@ $null=Home-Label '內建鍵盤' 18 132 113 25
 $homeInternal=Home-Label '尚未辨識' 135 132 448 25;$homeInternal.AutoEllipsis=$true
 $null=Home-Label '外接鍵盤' 18 166 113 25
 $homeExternal=Home-Label '尚未辨識' 135 166 448 25;$homeExternal.AutoEllipsis=$true
+$null=Home-Label '快捷鍵' 18 194 113 25
+$homeShortcut=Home-Label '正在確認…' 135 194 448 25;$homeShortcut.AutoEllipsis=$true
+Name-Control $homeShortcut '即時快捷鍵狀態' 'Live shortcut status'
 $nextStep=Label '請稍候，正在準備。' 24 327 602 46
 Name-Control $nextStep '下一步操作' 'Next step'
 $bArm=Button '自動辨識鍵盤' 24 380 285 47
@@ -651,6 +666,13 @@ function Refresh-ShieldUi{
     $a=if($in.SelectedItem){[string]$in.SelectedItem.FriendlyName}elseif($script:cfg.Internal){if($english){'Remembered (not detected)'}else{'已記住・尚未辨識'}}else{if($english){'Not detected'}else{'尚未辨識'}}
     $b=if($ex.SelectedItem){[string]$ex.SelectedItem.FriendlyName+' · '+[string]$ex.SelectedItem.Kind}elseif($script:cfg.External){if($english){'Remembered (not detected)'}else{'已記住・尚未辨識'}}else{if($english){'Not detected'}else{'尚未辨識'}}
     if($homeInternal.Text -ne $a){$homeInternal.Text=$a};if($homeExternal.Text -ne $b){$homeExternal.Text=$b}
+    if($homeShortcut){
+      $shortcut=Home-ShortcutState ([bool]$script:shotHelper) ([bool]$script:shortcutEditing) ([int]$script:shotWanted) ([bool]$script:shotActivationFailed) $english
+      if($homeShortcut.Text -ne $shortcut){$homeShortcut.Text=$shortcut}
+    }
+    # If a shortcut dialog left a stale status, never present it as shield
+    # confirmation. The distinct live shortcut row above remains authoritative.
+    if($view -eq 'Blocked' -and $status.Text -ne [string]$script:filter.Status){$status.Text=[string]$script:filter.Status}
     $bPauseShield.Enabled=($view -in @('Proof','Blocked','Waiting','Checking') -and [bool]$script:filter)
     $canSelect=(!$script:filter -and !$script:scanTask)
     foreach($ctl in @($in,$ex,$bBase,$bScan,$bIdentify)){$ctl.Enabled=$canSelect}
@@ -1387,6 +1409,45 @@ namespace KeySwitch21 {
     public static GlassOptions Default{get{return new GlassOptions(false,28,4,0,14,20,85,280);}}
     public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape;}
   }
+  public static class GlassPixelGeometry {
+    [StructLayout(LayoutKind.Sequential)] struct NativeRect {public int Left,Top,Right,Bottom;}
+    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo {public int Size;public NativeRect Monitor,Work;public uint Flags;}
+    [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool GetWindowRect(IntPtr hwnd,out NativeRect rect);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd,uint flags);
+    [DllImport("user32.dll",EntryPoint="GetMonitorInfoW",SetLastError=true)] static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
+    internal static IntPtr EnterPhysical(){
+      IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+      if(previous==IntPtr.Zero)previous=SetThreadDpiAwarenessContext(new IntPtr(-3));
+      return previous;
+    }
+    internal static void Restore(IntPtr previous){if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);}
+    static Rectangle Rect(NativeRect r){return Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom);}
+    // GetWindowRect depends on the calling thread's DPI awareness. Query it
+    // and the monitor work area in the identical physical-pixel space used by
+    // the capture worker; never multiply global coordinates by a scale factor.
+    public static bool TryGet(IntPtr hwnd,out Rectangle region,out Rectangle work){
+      region=work=Rectangle.Empty;IntPtr previous=IntPtr.Zero;
+      if(hwnd==IntPtr.Zero)return false;
+      try{
+        previous=EnterPhysical();if(previous==IntPtr.Zero)return false;
+        NativeRect bounds;if(!GetWindowRect(hwnd,out bounds))return false;
+        IntPtr monitor=MonitorFromWindow(hwnd,2);if(monitor==IntPtr.Zero)return false;
+        var info=new MonitorInfo{Size=Marshal.SizeOf(typeof(MonitorInfo))};
+        if(!GetMonitorInfo(monitor,ref info))return false;
+        region=Rect(bounds);work=Rect(info.Work);
+        return region.Width>0&&region.Height>0&&work.Width>0&&work.Height>0;
+      }catch{return false;}finally{if(previous!=IntPtr.Zero)try{Restore(previous);}catch{}}
+    }
+    public static bool SameCapture(Rectangle original,Rectangle current,Rectangle work){
+      return original.Equals(current)&&current.Width>=32&&current.Height>=24&&current.Width<=840&&current.Height<=240&&work.Contains(current);
+    }
+    public static Point OverlayLocation(Rectangle area,Size size){
+      // Extra clearance over modern floating taskbars/docks.
+      int gap=Math.Min(80,Math.Max(0,area.Height-size.Height));
+      return new Point(Math.Max(area.Left,area.Left+(area.Width-size.Width)/2),Math.Max(area.Top,area.Bottom-size.Height-gap));
+    }
+  }
   public static class LiquidGlassMaterial {
     static double Clamp(double v,double lo,double hi){return Math.Max(lo,Math.Min(hi,v));}
     public static string CaptureBlockReason(bool selected,bool transparent,bool highContrast,Rectangle region,Rectangle workArea){
@@ -1501,20 +1562,22 @@ namespace KeySwitch21 {
     static int worker;
     // One bounded, local snapshot of the overlay's rectangle, and only when
     // the overlay is hidden. No clipboard, file I/O, network, or full-screen capture.
-    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-    internal static Bitmap Capture(Rectangle region,GlassOptions o,bool light,IntPtr dpiContext){
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    internal static Bitmap Capture(Rectangle region,GlassOptions o,bool light){
       if(System.Threading.Interlocked.Exchange(ref worker,1)!=0)return null;
       IntPtr previous=IntPtr.Zero;
       try{
-        // Match the coordinate space of the UI thread, including mixed-DPI monitors.
-        if(dpiContext!=IntPtr.Zero){previous=SetThreadDpiAwarenessContext(dpiContext);if(previous==IntPtr.Zero)return null;}
+        // CopyFromScreen consumes physical pixels, even if the UI was
+        // virtualized. Require a physical context rather than copying its DPI.
+        previous=GlassPixelGeometry.EnterPhysical();if(previous==IntPtr.Zero)return null;
         if(region.Width<32||region.Height<24||region.Width>840||region.Height>240)return null;
+        try{DwmFlush();}catch{} // allow a just-hidden overlay to leave the compositor
         using(var input=new Bitmap(region.Width,region.Height,PixelFormat.Format32bppArgb)){
           using(var graphics=Graphics.FromImage(input))graphics.CopyFromScreen(region.Location,Point.Empty,region.Size,CopyPixelOperation.SourceCopy);
           try{return Render(input,o,light);}finally{using(var clear=Graphics.FromImage(input))clear.Clear(Color.Black);}
         }
       }catch{return null;}finally{
-        if(previous!=IntPtr.Zero)try{SetThreadDpiAwarenessContext(previous);}catch{}
+        if(previous!=IntPtr.Zero)try{GlassPixelGeometry.Restore(previous);}catch{}
         System.Threading.Interlocked.Exchange(ref worker,0);
       }
     }
@@ -1538,14 +1601,23 @@ namespace KeySwitch21 {
     bool opticalLight,preview,pendingReadback,pixelGlass;
     byte lastPixelAlpha=255;
     System.Threading.Tasks.Task<Bitmap> opticalTask;
-    long captureStarted;
+    long captureStarted,lastGeometryCheck;
     const int CaptureDeadlineMs=500;
     string opticalReason="not-previewed";
     bool syntheticPreview;
     public string MaterialMode {get;private set;}
     public string MaterialReason {get;private set;}
-    [DllImport("user32.dll")] static extern IntPtr GetThreadDpiAwarenessContext();
-    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    bool PhysicalCaptureMatches(){
+      Rectangle current,work;
+      return IsHandleCreated&&GlassPixelGeometry.TryGet(Handle,out current,out work)&&GlassPixelGeometry.SameCapture(opticalBounds,current,work);
+    }
+    // Reject a snapshot if layout, monitor, scaling or layered-window
+    // presentation changed the actual screen rectangle. Never stretch a
+    // captured region from a different screen location.
+    void RejectMisalignedTexture(){
+      if(opticalTexture==null||syntheticPreview||PhysicalCaptureMatches())return;
+      opticalReason="geometry-changed";ResetOptics();DisablePixelGlass();ConfigureBackdrop();
+    }
     void UpdateMaterialStatus(){
       MaterialMode=opticalTexture!=null?(pixelGlass?"optical-layered":"optical-region"):
         nativeBackdrop?"acrylic-request":highContrast||!transparency?"solid-fallback":"translucent-fallback";
@@ -1554,7 +1626,7 @@ namespace KeySwitch21 {
     void PrepareBounds(Rectangle area){
       // Creating the HWND first prevents capturing pre-autoscale dimensions.
       var hwnd=Handle;PerformLayout();
-      Location=new Point(Math.Max(area.Left,area.Left+(area.Width-Width)/2),Math.Max(area.Top,area.Bottom-Height-36));
+      Location=GlassPixelGeometry.OverlayLocation(area,Size);
       PerformLayout();
     }
     public bool OpticalTextureActive {get{return opticalTexture!=null;}}
@@ -1582,6 +1654,7 @@ namespace KeySwitch21 {
     void ResetOptics(){CancelOpticalTask();ReleaseOptics();}
     void ShowPrepared(){
       presentedAt=transitionAt=motion.ElapsedMilliseconds;
+      RejectMisalignedTexture();
       if(opticalTexture!=null){
         if(nativeBackdrop)DisableBackdrop();
         if(!pixelGlass)EnablePixelGlass();
@@ -1589,9 +1662,11 @@ namespace KeySwitch21 {
       if(pixelGlass){
         if(!PaintPixelGlass(255)){DisablePixelGlass();}
       }
+      RejectMisalignedTexture();
       if(!pixelGlass)Opacity=nativeBackdrop||highContrast||!transparency?1:Visible||!animate?GlassOpacity(light):0.80;
       Invalidate();if(!Visible)Show();
       if(pixelGlass&&!PaintPixelGlass(255)){DisablePixelGlass();Invalidate();}
+      RejectMisalignedTexture();Invalidate();
       UpdateMaterialStatus();
       timer.Stop();timer.Start();
     }
@@ -1809,9 +1884,10 @@ namespace KeySwitch21 {
             if(done.Status==System.Threading.Tasks.TaskStatus.RanToCompletion){
               Bitmap texture=done.Result;
               if(texture!=null){
-                if(now-captureStarted<=CaptureDeadlineMs&&Bounds.Equals(opticalBounds)&&light==opticalLight&&transparency&&!highContrast&&options.Optical){opticalTexture=texture;opticalReason="";}
+                bool sameGeometry=PhysicalCaptureMatches();
+                if(now-captureStarted<=CaptureDeadlineMs&&sameGeometry&&light==opticalLight&&transparency&&!highContrast&&options.Optical){opticalTexture=texture;opticalReason="";}
                 else{
-                  opticalReason=now-captureStarted>CaptureDeadlineMs?"capture-timeout":!Bounds.Equals(opticalBounds)?"geometry-changed":"theme-changed";
+                  opticalReason=now-captureStarted>CaptureDeadlineMs?"capture-timeout":!sameGeometry?"geometry-changed":"theme-changed";
                   DisposeTexture(texture);
                 }
               }else opticalReason="capture-unavailable";
@@ -1824,6 +1900,10 @@ namespace KeySwitch21 {
       }
       long age=now-presentedAt;
       if(age>=HoldMs+ExitMs){Dismiss();return;}
+      if(opticalTexture!=null&&!syntheticPreview&&now-lastGeometryCheck>=150){
+        lastGeometryCheck=now;RejectMisalignedTexture();
+        if(opticalTexture==null){UpdateMaterialStatus();Invalidate();}
+      }
       float previousLevel=shownLevel;
       if(percent>=0)shownLevel=animate?ProgressAt(fromLevel,percent,now-transitionAt):percent;
       if(pixelGlass){
@@ -2005,8 +2085,12 @@ namespace KeySwitch21 {
       shownLevel=animate?fromLevel:percent;
       // The active monitor work area constrains position even with negative coordinates.
       PrepareBounds(area);
-      Rectangle region=Bounds;
-      string blocked=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,region,area);
+      Rectangle region=Rectangle.Empty,physicalWork=Rectangle.Empty;
+      string blocked=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,Bounds,area);
+      if(blocked==""){
+        if(!GlassPixelGeometry.TryGet(Handle,out region,out physicalWork))blocked="physical-geometry-unavailable";
+        else blocked=LiquidGlassMaterial.CaptureBlockReason(options.Optical,transparency,highContrast,region,physicalWork);
+      }
       bool allowed=blocked=="";
       opticalReason=blocked;
       if(allowed&&opticalTexture!=null&&region.Equals(opticalBounds)&&light==opticalLight){ShowPrepared();return;}
@@ -2016,9 +2100,8 @@ namespace KeySwitch21 {
         // The snapshot is taken before the overlay becomes visible and is never refreshed while it is on-screen.
         if(nativeBackdrop)DisableBackdrop();
         var selected=options;bool sampleLight=light;opticalBounds=region;opticalLight=light;
-        IntPtr dpiContext=IntPtr.Zero;try{dpiContext=GetThreadDpiAwarenessContext();}catch{}
         captureStarted=motion.ElapsedMilliseconds;MaterialMode="sampling";MaterialReason="";
-        opticalTask=System.Threading.Tasks.Task.Factory.StartNew(delegate{return LiquidGlassMaterial.Capture(region,selected,sampleLight,dpiContext);},
+        opticalTask=System.Threading.Tasks.Task.Factory.StartNew(delegate{return LiquidGlassMaterial.Capture(region,selected,sampleLight);},
           System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.None,System.Threading.Tasks.TaskScheduler.Default);
         timer.Start();return;
       }
@@ -3211,7 +3294,7 @@ function Open-Shot{
   }finally{
     $script:shortcutEditing=$false
     Update-Shot -Force
-    State $shotStatus.Text
+    Refresh-ShieldUi;Log ("Shortcut status: "+$shotStatus.Text)
   }
 }
 function Edit-Rule([bool]$replace){
@@ -3406,7 +3489,7 @@ function Open-FunctionRows{
     $script:shotHelper.StopFunctionProbe()
     $script:shortcutEditing=($studio -and $studio.Visible)
     Update-Shot -Force
-    State $shotStatus.Text
+    Refresh-ShieldUi;Log ("Shortcut status: "+$shotStatus.Text)
   }
 }
 $fnList.Add_SelectedIndexChanged({
@@ -4555,7 +4638,7 @@ function Open-QuickEditor([string]$kind,$selection,$preset=$null){
     $script:qeInitializing=$false;$script:qePreset=$null;$script:shotHelper.StopFunctionProbe()
     $script:shortcutEditing=$wasEditing
     if($studio.Visible){Refresh-Quick;Refresh-Visual;Load-Advanced;Refresh-Overview;if($result -eq 'OK'){$studioStatus.Text=L '已儲存。按「完成」返回並啟用。' 'Saved. Choose Done to return and activate.'}}
-    else{Update-Shot -Force;State $shotStatus.Text}
+    else{Update-Shot -Force;Refresh-ShieldUi;Log ("Shortcut status: "+$shotStatus.Text)}
   }
 }
 $qHJ.Add_Click({$hjMenu.Show($qHJ,(New-Object Drawing.Point(0,$qHJ.Height)))})
@@ -4670,7 +4753,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.12 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.13 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -4717,7 +4800,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.12 Beta'
+    'LAYR 4.1.13 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -4815,7 +4898,8 @@ function Get-GlassMaterialStatus{
     'invalid-area'{L '顯示區域超出取樣限制' 'Area outside sampling limits'}
     'capture-timeout'{L '背景處理逾時' 'Background processing timed out'}
     'capture-unavailable'{L '背景取樣失敗或忙碌' 'Sampling unavailable or busy'}
-    'geometry-changed'{L '視窗位置或縮放變更' 'Window moved or scaled'}
+    'geometry-changed'{L '視窗位置或縮放變更，已捨棄取樣' 'Window moved or scaled; sample discarded'}
+    'physical-geometry-unavailable'{L '無法確認實際螢幕座標，已停用折射' 'Physical screen coordinates unavailable; no refraction'}
     'theme-changed'{L '系統外觀變更' 'Appearance changed'}
     'already-visible'{L '避免重複擷取浮窗' 'Avoided sampling visible overlay'}
     'layered-unavailable'{L '逐像素合成不可用' 'Per-pixel composition unavailable'}
@@ -4899,7 +4983,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.12'){
+    if($latest -gt [version]'4.1.13'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -4920,7 +5004,7 @@ function Open-Studio{
   if(!$script:shotHelper){State 'Keyboard Studio unavailable; reinstall.';return}
   Invalidate-ProfileRoute;$script:shortcutEditing=$true;$script:shotHelper.Stop()
   try{Refresh-Studio;$tabs.SelectedTab=$quickTab;$studio.DialogResult=[Windows.Forms.DialogResult]::None;[void]$studio.ShowDialog($f)}
-  finally{$script:shortcutEditing=$false;Update-Shot -Force;State $shotStatus.Text}
+  finally{$script:shortcutEditing=$false;Update-Shot -Force;Refresh-ShieldUi;Log ("Shortcut status: "+$shotStatus.Text)}
 }
 $bStudio.Add_Click({Open-Studio});$mStudio.Add_Click({Open-Studio})
 function New-GettingStartedDialog{

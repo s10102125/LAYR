@@ -117,7 +117,7 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
 & {
     $tokens=$null;$errors=$null
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
-    foreach($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Shield-UiDecision','Resolve-SetupPair','Home-Action','Can-RememberShield','Read-ShieldUiState','Refresh-ShieldUi','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
+    foreach($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Shield-UiDecision','Resolve-SetupPair','Home-ShortcutState','Home-Action','Can-RememberShield','Read-ShieldUiState','Refresh-ShieldUi','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
         $fn=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
         . ([scriptblock]::Create($fn.Extent.Text))
     }
@@ -166,12 +166,20 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
         if(!(Can-RememberShield $script:filter $false) -or (Can-RememberShield $script:filter $true)){throw 'Pending approval safety gate failed'}
         $script:filter.IsAwaitingProof=$false;$script:filter.IsBlocked=$true;Refresh-ShieldUi
         if($bArm.Enabled -or $shieldBadge.Text -notmatch '已啟用屏蔽'){throw 'Confirmed UI regression'}
+        $script:shotHelper=$true;$script:shortcutEditing=$false;$script:shotWanted=2;$script:shotActivationFailed=$false
+        $script:filter.Status='屏蔽已確認'
+        $status.Text='指定外接鍵盤連線未確認，快捷鍵暫停'
+        Refresh-ShieldUi
+        if($status.Text -ne $script:filter.Status -or $homeShortcut.Text -notmatch '等待指定外接鍵盤' -or !$homeCard.ClientRectangle.Contains($homeShortcut.Bounds)){throw 'Independent live blocking/shortcut state regression'}
+        $script:shotWanted=1;Refresh-ShieldUi
+        if($homeShortcut.Text -ne '已啟用' -or $status.Text -ne $script:filter.Status){throw 'Shortcut reconnect left stale dashboard warning'}
+
         $script:filter.IsBlocked=$false;$script:filter.Status='等候指定外接鍵盤・內建鍵盤未屏蔽';Refresh-ShieldUi
         if($bArm.Enabled -or $nextStep.Text -notmatch '不必再按啟用' -or (Can-RememberShield $script:filter $false)){throw 'Reconnect UI regression'}
         $script:filter.IsStopping=$true;Refresh-ShieldUi
         if($bArm.Enabled -or $nextStep.Text -notmatch '解除屏蔽' -or (Can-RememberShield $script:filter $false)){throw 'Stopping UI regression'}
     }finally{
-        $script:filter=$null;$script:cfg=$null
+        $script:filter=$null;$script:cfg=$null;$script:shotHelper=$null;$script:shotWanted=-1
         $deviceOptions.Dispose();$f.Dispose();Remove-Item -LiteralPath $mockDir -Force -Recurse
     }
 }
@@ -781,6 +789,20 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $area=New-Object Drawing.Rectangle(0,0,800,600)
         $overlay.Present(57,$false,$area)
         if(!$overlay.Visible -or $overlay.CurrentPercent -ne 57 -or $overlay.ShowInTaskbar -or !$overlay.TopMost){throw 'Brightness overlay presentation failed'}
+        $realRect=[Drawing.Rectangle]::Empty;$realWork=[Drawing.Rectangle]::Empty
+        if(![KeySwitch21.GlassPixelGeometry]::TryGet($overlay.Handle,[ref]$realRect,[ref]$realWork) -or ![KeySwitch21.GlassPixelGeometry]::SameCapture($realRect,$realRect,$realWork)){throw 'Actual HWND physical capture geometry invalid'}
+        $physical=[Drawing.Rectangle]::new(775,982,375,55)
+        $logical=[Drawing.Rectangle]::new(620,786,300,44)
+        $workArea=[Drawing.Rectangle]::new(0,0,1920,1080)
+        if(![KeySwitch21.GlassPixelGeometry]::SameCapture($physical,$physical,$workArea) -or
+           [KeySwitch21.GlassPixelGeometry]::SameCapture($physical,$logical,$workArea) -or
+           [KeySwitch21.GlassPixelGeometry]::SameCapture($physical,[Drawing.Rectangle]::new(776,982,375,55),$workArea)){throw '125-percent logical/physical geometry mismatch not rejected'}
+        $negative=[Drawing.Rectangle]::new(-1500,-200,450,66)
+        if(![KeySwitch21.GlassPixelGeometry]::SameCapture($negative,$negative,[Drawing.Rectangle]::new(-1920,-1080,1920,1080))){throw 'Negative monitor geometry incorrectly rejected'}
+        $dockLocation=[KeySwitch21.GlassPixelGeometry]::OverlayLocation($workArea,[Drawing.Size]::new(375,55))
+        if(($dockLocation.Y+55) -ne ($workArea.Bottom-80)){throw 'Dock clearance regression'}
+        Write-Host 'Physical HWND and monitor bounds, 125-percent mismatch rejection, negative monitor and dock clearance passed (no screen pixels sampled).'
+
         if(!$overlay.Region -or $overlay.Region.IsVisible(0,0) -or !$overlay.Region.IsVisible([int]($overlay.Width/2),[int]($overlay.Height/2))){throw 'Glass brightness capsule region regression'}
         if([KeySwitch21.BrightnessOverlay]::ProgressAt(20,80,0) -ne 20 -or [KeySwitch21.BrightnessOverlay]::ProgressAt(20,80,180) -ne 80 -or [KeySwitch21.BrightnessOverlay]::ProgressAt(80,-1,90) -ne -1){throw 'Brightness progress animation or unknown-readback regression'}
         $first=[KeySwitch21.BrightnessOverlay]::ProgressAt(20,80,90)
