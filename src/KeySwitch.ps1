@@ -464,8 +464,8 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.15 Beta | 鍵盤管理'
-$f.ClientSize=New-Object Drawing.Size(650,534)
+$f.Text='LAYR 4.1.16 Beta | 鍵盤管理'
+$f.ClientSize=New-Object Drawing.Size(650,574)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
 $f.Font=New-Object Drawing.Font('Microsoft JhengHei UI',10)
@@ -474,18 +474,24 @@ Enable-WindowFit $f
 $dark=$false
 try{$dark=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0}catch{}
 if($script:cfg.Theme -eq 'Dark'){$dark=$true}elseif($script:cfg.Theme -eq 'Light'){$dark=$false}
-$baseColor=if($dark){[Drawing.Color]::FromArgb(24,24,25)}else{[Drawing.Color]::FromArgb(249,248,246)}
-$ink=if($dark){[Drawing.Color]::FromArgb(241,240,238)}else{[Drawing.Color]::FromArgb(27,27,29)}
-$muted=if($dark){[Drawing.Color]::FromArgb(174,174,175)}else{[Drawing.Color]::FromArgb(104,104,107)}
-$surface=if($dark){[Drawing.Color]::FromArgb(41,41,43)}else{[Drawing.Color]::White}
-$line=if($dark){[Drawing.Color]::FromArgb(65,65,67)}else{[Drawing.Color]::FromArgb(220,219,216)}
-$primary=if($dark){[Drawing.Color]::FromArgb(242,241,239)}else{[Drawing.Color]::FromArgb(29,29,31)}
-$primaryText=if($dark){[Drawing.Color]::FromArgb(25,25,26)}else{[Drawing.Color]::White}
+$baseColor=if($dark){[Drawing.Color]::FromArgb(23,20,30)}else{[Drawing.Color]::FromArgb(248,246,252)}
+$ink=if($dark){[Drawing.Color]::FromArgb(245,242,250)}else{[Drawing.Color]::FromArgb(31,27,39)}
+$muted=if($dark){[Drawing.Color]::FromArgb(185,180,193)}else{[Drawing.Color]::FromArgb(103,96,114)}
+$surface=if($dark){[Drawing.Color]::FromArgb(41,36,51)}else{[Drawing.Color]::White}
+$line=if($dark){[Drawing.Color]::FromArgb(97,84,115)}else{[Drawing.Color]::FromArgb(206,197,222)}
+$primary=if($dark){[Drawing.Color]::FromArgb(193,173,255)}else{[Drawing.Color]::FromArgb(91,57,183)}
+$primaryText=if($dark){[Drawing.Color]::FromArgb(34,25,60)}else{[Drawing.Color]::White}
+# Semantic dashboard inks maintain contrast on both theme surfaces. Text,
+# not color, remains the authoritative status indicator.
+$goodInk=if($dark){[Drawing.Color]::FromArgb(158,224,194)}else{[Drawing.Color]::FromArgb(20,101,71)}
+$waitInk=if($dark){[Drawing.Color]::FromArgb(255,193,132)}else{[Drawing.Color]::FromArgb(143,70,22)}
+$dangerInk=if($dark){[Drawing.Color]::FromArgb(242,170,170)}else{[Drawing.Color]::FromArgb(151,49,49)}
 $highContrast=[Windows.Forms.SystemInformation]::HighContrast
 if($highContrast){
   $baseColor=[Drawing.SystemColors]::Control;$ink=[Drawing.SystemColors]::ControlText;$muted=$ink
   $surface=[Drawing.SystemColors]::Window;$line=[Drawing.SystemColors]::WindowText
   $primary=[Drawing.SystemColors]::Highlight;$primaryText=[Drawing.SystemColors]::HighlightText
+  $goodInk=$ink;$waitInk=$ink;$dangerInk=$ink
 }
 $f.BackColor=$baseColor;$f.ForeColor=$ink
 function Label($t,$x,$y,$w,$h){
@@ -496,6 +502,18 @@ function Style-Button($c,[bool]$primaryButton=$false){
   $c.FlatStyle='Flat';$c.FlatAppearance.BorderColor=$line;$c.FlatAppearance.BorderSize=1
   $c.BackColor=$surface;$c.ForeColor=$ink
   if($primaryButton){$c.BackColor=$primary;$c.ForeColor=$primaryText;$c.FlatAppearance.BorderSize=0}
+  if(!$highContrast){
+    # Stable native Button hit bounds, distinct hover and press states;
+    # retain keyboard focus and standard accessibility semantics.
+    $c.Cursor=[Windows.Forms.Cursors]::Hand
+    if($primaryButton){
+      $c.FlatAppearance.MouseOverBackColor=if($dark){[Drawing.Color]::FromArgb(211,195,255)}else{[Drawing.Color]::FromArgb(77,44,161)}
+      $c.FlatAppearance.MouseDownBackColor=if($dark){[Drawing.Color]::FromArgb(174,149,246)}else{[Drawing.Color]::FromArgb(64,37,138)}
+    }else{
+      $c.FlatAppearance.MouseOverBackColor=if($dark){[Drawing.Color]::FromArgb(57,49,67)}else{[Drawing.Color]::FromArgb(243,239,251)}
+      $c.FlatAppearance.MouseDownBackColor=if($dark){[Drawing.Color]::FromArgb(68,56,79)}else{[Drawing.Color]::FromArgb(233,227,244)}
+    }
+  }
 }
 function Button($t,$x,$y,$w,$h){
   $c=New-Object Windows.Forms.Button
@@ -518,45 +536,68 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.15 Beta' 500 29 126 26
+$ver=Label '4.1.16 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
-$homeCard.Location=New-Object Drawing.Point(24,95);$homeCard.Size=New-Object Drawing.Size(602,222)
+$homeCard.Location=New-Object Drawing.Point(24,96);$homeCard.Size=New-Object Drawing.Size(602,264)
 $homeCard.BackColor=$surface;$f.Controls.Add($homeCard)
+function Update-HomeCardShape($panel){
+  if($highContrast){return}
+  $width=$panel.ClientSize.Width;$height=$panel.ClientSize.Height
+  if($width -le 32 -or $height -le 32){return}
+  $diameter=[single][Math]::Min([Math]::Round(28*$width/602),[Math]::Min($width,$height))
+  $path=New-Object Drawing.Drawing2D.GraphicsPath
+  try{
+    $path.AddArc(0,0,$diameter,$diameter,180,90)
+    $path.AddArc(($width-$diameter),0,$diameter,$diameter,270,90)
+    $path.AddArc(($width-$diameter),($height-$diameter),$diameter,$diameter,0,90)
+    $path.AddArc(0,($height-$diameter),$diameter,$diameter,90,90)
+    $path.CloseFigure()
+    $old=$panel.Region;$panel.Region=[Drawing.Region]::new($path)
+    if($old){$old.Dispose()}
+  }finally{$path.Dispose()}
+}
+if(!$highContrast){Update-HomeCardShape $homeCard;$homeCard.Add_SizeChanged({param($sender,$e) Update-HomeCardShape $sender})}
 function Home-Label($text,$x,$y,$w,$h){
   $ctl=Label $text $x $y $w $h;$homeCard.Controls.Add($ctl);$ctl.BackColor=$surface;return $ctl
 }
-$shieldBadge=Home-Label '準備中' 18 14 565 43
+$shieldBadge=Home-Label '準備中' 20 12 562 42
 $shieldBadge.Font=New-Object Drawing.Font('Microsoft JhengHei UI',19,[Drawing.FontStyle]::Bold)
 Name-Control $shieldBadge '目前輸入屏蔽狀態' 'Current input blocking status'
-$status=Home-Label '正在準備…' 18 62 565 45
+$status=Home-Label '正在準備…' 20 58 562 42
 $status.ForeColor=$muted
 $scanProgress=New-Object Windows.Forms.ProgressBar
-$scanProgress.Location=New-Object Drawing.Point(18,113);$scanProgress.Size=New-Object Drawing.Size(565,5)
+$scanProgress.Location=New-Object Drawing.Point(20,104);$scanProgress.Size=New-Object Drawing.Size(562,5)
 $scanProgress.Style=[Windows.Forms.ProgressBarStyle]::Marquee;$scanProgress.MarqueeAnimationSpeed=30;$scanProgress.Visible=$false
 $homeCard.Controls.Add($scanProgress)
-$null=Home-Label '內建鍵盤' 18 132 113 25
-$homeInternal=Home-Label '尚未辨識' 135 132 448 25;$homeInternal.AutoEllipsis=$true
-$null=Home-Label '外接鍵盤' 18 166 113 25
-$homeExternal=Home-Label '尚未辨識' 135 166 448 25;$homeExternal.AutoEllipsis=$true
-$null=Home-Label '快捷鍵' 18 194 113 25
-$homeShortcut=Home-Label '正在確認…' 135 194 300 25;$homeShortcut.AutoEllipsis=$true
-$bResumeShot=Button '恢復快捷鍵' 445 189 140 29
+$internalCaption=Home-Label '內建鍵盤' 20 120 112 26;$internalCaption.ForeColor=$muted
+$homeInternal=Home-Label '尚未辨識' 140 120 442 26;$homeInternal.AutoEllipsis=$true
+$externalCaption=Home-Label '外接鍵盤' 20 151 112 26;$externalCaption.ForeColor=$muted
+$homeExternal=Home-Label '尚未辨識' 140 151 442 26;$homeExternal.AutoEllipsis=$true
+$homeDivider=New-Object Windows.Forms.Panel
+$homeDivider.Location=New-Object Drawing.Point(20,186);$homeDivider.Size=New-Object Drawing.Size(562,1);$homeDivider.BackColor=$line
+$homeCard.Controls.Add($homeDivider)
+$shortcutCaption=Home-Label '快捷鍵' 20 198 112 28;$shortcutCaption.ForeColor=$muted
+$homeShortcut=Home-Label '正在確認…' 140 198 270 28;$homeShortcut.AutoEllipsis=$true
+$homeShortcut.Font=New-Object Drawing.Font('Microsoft JhengHei UI',10.5,[Drawing.FontStyle]::Bold)
+$homeShortcutHint=Home-Label '' 20 230 390 27;$homeShortcutHint.ForeColor=$muted;$homeShortcutHint.AutoEllipsis=$true
+Name-Control $homeShortcutHint '快捷鍵處理建議' 'Shortcut recovery guidance'
+$bResumeShot=Button '恢復快捷鍵' 420 199 162 44
 $homeCard.Controls.Add($bResumeShot);$bResumeShot.Enabled=$false
 Name-Control $bResumeShot '恢復快捷鍵' 'Restore shortcuts'
 $bResumeShot.AccessibleDescription='重新檢查快捷鍵與指定鍵盤連線，不會啟用內建鍵盤屏蔽。'
 Name-Control $homeShortcut '即時快捷鍵狀態' 'Live shortcut status'
-$nextStep=Label '請稍候，正在準備。' 24 327 602 46
+$nextStep=Label '請稍候，正在準備。' 24 369 602 38
 Name-Control $nextStep '下一步操作' 'Next step'
-$bArm=Button '自動辨識鍵盤' 24 380 285 47
-$bPauseShield=Button '暫停屏蔽' 321 380 148 47
-$bStop=Button '緊急恢復' 481 380 145 47
+$bArm=Button '自動辨識鍵盤' 24 416 285 48
+$bPauseShield=Button '暫停屏蔽' 321 416 148 48
+$bStop=Button '緊急恢復' 481 416 145 48
 Style-Button $bArm $true
-$bStop.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
-$bStudio=Button '快捷鍵與設定' 24 441 291 42
-$bOptions=Button '裝置與偏好' 327 441 299 42
-$footer=Label 'HP Victus 15（HPQ8001）｜其他品牌屏蔽功能尚未驗證' 24 494 602 28
+$bStop.ForeColor=$dangerInk
+$bStudio=Button '快捷鍵與設定' 24 476 291 44
+$bOptions=Button '裝置與偏好' 327 476 299 44
+$footer=Label 'HP Victus 15（HPQ8001）｜其他品牌屏蔽功能尚未驗證' 24 534 602 28
 $footer.ForeColor=$muted
 # Advanced device controls are kept in a separate window; normal use never needs the IDs.
 $deviceOptions=New-Object Windows.Forms.Form
@@ -692,6 +733,8 @@ function Refresh-ShieldUi{
   if($nextStep.Text -ne $instruction){$nextStep.Text=$instruction}
   if($bArm.Text -ne $buttonText){$bArm.Text=$buttonText}
   if($shieldBadge.Text -ne $badgeText){$shieldBadge.Text=$badgeText}
+  $shieldInk=if($view -eq 'Blocked'){$goodInk}elseif($view -eq 'RecoveryFailed'){$dangerInk}elseif($view -in @('Proof','Waiting','Checking','Stopping','Scanning')){$waitInk}else{$ink}
+  if($shieldBadge.ForeColor -ne $shieldInk){$shieldBadge.ForeColor=$shieldInk}
   $bArm.Enabled=($action -ne 'Wait' -and !$script:scanTask)
   if($homeInternal){
     $a=if($in.SelectedItem){[string]$in.SelectedItem.FriendlyName}elseif($script:cfg.Internal){if($english){'Remembered (not detected)'}else{'已記住・尚未辨識'}}else{if($english){'Not detected'}else{'尚未辨識'}}
@@ -699,7 +742,21 @@ function Refresh-ShieldUi{
     if($homeInternal.Text -ne $a){$homeInternal.Text=$a};if($homeExternal.Text -ne $b){$homeExternal.Text=$b}
     if($homeShortcut){
       $shortcut=Home-ShortcutState ([bool]$script:shotHelper) ([bool]$script:shortcutEditing) ([int]$script:shotWanted) ([bool]$script:shotActivationFailed) $english
+      $partial=($script:shotWanted -eq 1 -and !$script:shotActivationFailed -and [bool]$script:shotHelper.AdvancedRegistrationFailed -and !$script:shortcutEditing)
+      if($partial){$shortcut=if($english){'Partly paused'}else{'部分快捷鍵暫停'}}
+      $shortcutInk=if($script:shotActivationFailed -and $script:shotWanted -eq 1){$dangerInk}elseif($partial -or $script:shotWanted -in @(-2,2,3)){$waitInk}elseif($script:shotWanted -eq 1 -and !$script:shortcutEditing){$goodInk}else{$ink}
       if($homeShortcut.Text -ne $shortcut){$homeShortcut.Text=$shortcut}
+      if($homeShortcut.ForeColor -ne $shortcutInk){$homeShortcut.ForeColor=$shortcutInk}
+      if($homeShortcutHint){
+        $hint=if(!$script:shotHelper){if($english){'Reinstall LAYR to repair shortcuts.'}else{'重新安裝 LAYR 以修復快捷鍵元件。'}}
+          elseif($script:shortcutEditing){if($english){'Close Keyboard Studio to resume.'}else{'關閉 Keyboard Studio 後恢復。'}}
+          elseif($partial -or ($script:shotWanted -eq 1 -and $script:shotActivationFailed)){if($english){'Resolve conflicts, then restore shortcuts.'}else{'排除按鍵衝突後按恢復快捷鍵。'}}
+          elseif($script:shotWanted -eq 2){if($english){'Reconnect the selected keyboard.'}else{'連接指定鍵盤，或按恢復重新確認。'}}
+          elseif($script:shotWanted -eq 3){if($english){'Waiting for the selected profile.'}else{'等待設定檔的指定裝置。'}}
+          elseif($script:shotWanted -in @(-2,0)){if($english){'Restore saved rules without blocking.'}else{'可恢復已儲存規則，不會啟用屏蔽。'}}
+          else{''}
+        if($homeShortcutHint.Text -ne $hint){$homeShortcutHint.Text=$hint}
+      }
       if($bResumeShot){$bResumeShot.Enabled=([bool]$script:shotHelper -and !$script:shortcutEditing -and !$script:closing)}
       if($mShotResume){$mShotResume.Enabled=([bool]$script:shotHelper -and !$script:shortcutEditing -and !$script:closing)}
     }
@@ -1439,7 +1496,7 @@ namespace KeySwitch21 {
       BorderOpacity=Clamp(borderOpacity,0,100);Shape=Clamp(shape,100,350);
     }
     static int Clamp(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
-    public static GlassOptions Default{get{return new GlassOptions(false,28,4,0,14,20,85,280);}}
+    public static GlassOptions Default{get{return new GlassOptions(false,24,2,0,10,9,78,260);}}
     public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape;}
   }
   public static class GlassPixelGeometry {
@@ -1593,14 +1650,16 @@ namespace KeySwitch21 {
           int i=(y*w+x)*4;
           // Clear glass: almost no tint, so the color comes from the screen
           // behind the capsule instead of a baked-in dark/light wash.
-          // Foreground legibility is handled by text shadow in RenderMaterial.
-          double tint=0.04;
+          // Keep the middle clear; the upper-left light adds a thin
+          // directional glint rather than a uniform milky wash.
+          double tint=0.025;
+          double glint=edge*(4+14*Math.Max(0,(-nx-ny)*0.70710678118));
           for(int c=0;c<3;c++){
             // Bitmap channels are B,G,R. Opposite offsets are applied to blue/red.
             double shift=(c-1)*dispersion*edge;
             double value=Sample(soft,w,h,sx+nx*shift,sy+ny*shift,c);
             double baseColor=light?248:(c==0?35:c==1?29:25);
-            result[i+c]=(byte)Clamp(Math.Round(value*(1-tint)+baseColor*tint+edge*20),0,255);
+            result[i+c]=(byte)Clamp(Math.Round(value*(1-tint)+baseColor*tint+glint),0,255);
           }
           result[i+3]=255;
         }
@@ -2137,11 +2196,11 @@ namespace KeySwitch21 {
       float sx=canvas.Width/300F, sy=canvas.Height/44F;
       g.ScaleTransform(sx,sy);
       var body=new RectangleF(1F,1F,298F,42F);
-      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(249,250,252):Color.FromArgb(44,47,54);
-      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(229,233,239):Color.FromArgb(24,27,34);
+      Color top=highContrast?SystemColors.Window:light?Color.FromArgb(249,246,253):Color.FromArgb(46,38,62);
+      Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(235,229,246):Color.FromArgb(27,23,38);
       if(acrylic){
-        top=light?Color.FromArgb(16,255,255,255):Color.FromArgb(20,218,232,255);
-        bottom=light?Color.FromArgb(7,234,244,255):Color.FromArgb(22,5,10,20);
+        top=light?Color.FromArgb(16,255,250,255):Color.FromArgb(20,226,211,255);
+        bottom=light?Color.FromArgb(7,245,231,255):Color.FromArgb(22,22,12,35);
       }
       Color outlineTop=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*255/100:115,255,255,255);
       Color outlineBottom=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*75/100:40,255,255,255);
@@ -2152,7 +2211,7 @@ namespace KeySwitch21 {
       if(optical){filled=OverlayInk(texture,bar);track=Color.FromArgb(90,filled);}
       using(var capsule=Round(body,21F))
       using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F))
-      using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,outlineTop,outlineBottom,90F))
+      using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,outlineTop,outlineBottom,75F))
       using(var edge=new Pen(rim,Math.Max(0.1F,texture!=null?options.BorderWidth/10F:0.85F))){
         if(texture!=null){
           // TextureBrush path fill preserves antialiasing at the boundary,
@@ -2229,12 +2288,16 @@ namespace KeySwitch21 {
       if(reason!=""){Preview(area);return;}
       using(var sample=new Bitmap(Width,Height,PixelFormat.Format32bppArgb)){
         using(var g=Graphics.FromImage(sample)){
-          var palette=new[]{Color.FromArgb(42,112,155),Color.FromArgb(108,80,155),Color.FromArgb(61,143,127),Color.FromArgb(177,115,80)};
-          g.Clear(Color.FromArgb(39,54,76));
-          for(int x=0;x<Width;x+=Math.Max(1,Width/9))
-            using(var brush=new SolidBrush(palette[(x/Math.Max(1,Width/9))%palette.Length]))g.FillRectangle(brush,x,0,Math.Max(1,Width/9),Height);
-          using(var pen=new Pen(Color.FromArgb(175,230,241,252),Math.Max(1,Height/25F)))
+          // A synthetic sharp orange/violet scene makes edge refraction
+          // visible; no personal wallpaper/screenshot is needed.
+          g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+          g.Clear(Color.FromArgb(39,26,62));
+          using(var violet=new SolidBrush(Color.FromArgb(108,57,180)))g.FillEllipse(violet,-Width/12,-Height/2,Width*2/3,Height*2);
+          using(var warm=new SolidBrush(Color.FromArgb(224,105,55)))g.FillEllipse(warm,Width/2,-Height/2,Width*2/3,Height*2);
+          using(var pen=new Pen(Color.FromArgb(200,255,237,210),Math.Max(1,Height/35F))){
             for(int y=Height/5;y<Height;y+=Math.Max(1,Height/4))g.DrawLine(pen,0,y,Width,y);
+            for(int x=0;x<Width;x+=Math.Max(1,Width/9))g.DrawLine(pen,x,0,x-Height/2,Height);
+          }
         }
         using(var rendered=LiquidGlassMaterial.Render(sample,options,light))PreviewTexture(rendered,area);
       }
@@ -5004,7 +5067,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.15 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.16 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -5051,7 +5114,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.15 Beta'
+    'LAYR 4.1.16 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -5234,7 +5297,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.15'){
+    if($latest -gt [version]'4.1.16'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

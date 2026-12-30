@@ -9,3 +9,5 @@ tests/HP-acceptance.md -text
 docs/assets/** -text
 downloads/SHA256SUMS.txt -text
 downloads/*.zip -text
+
+docs/UX-DESIGN.md -text

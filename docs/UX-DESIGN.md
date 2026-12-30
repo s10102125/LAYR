@@ -1,0 +1,23 @@
+# LAYR UI/UX design direction
+
+LAYR is a Windows WinForms keyboard utility, not a mobile app. Design principles are adapted from [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (desktop-neutral accessibility, interaction, state clarity and performance) and [Liquid Glass prompt guide](https://liquidglassdesign.com/zh/blog/liquid-glass-prompt), with the user's violet/orange glass reference. The installed environment does not contain the full Pro Max CLI, and it has no WinForms-specific stack; the published rules and relevant design references were reviewed directly instead.
+
+## Visual system
+
+- Use neutral violet-tinted surfaces; reserve purple for primary actions, warm orange for waiting, green for confirmed state, red for failures.
+- Light: background #F8F6FC, card #FFFFFF, text #1F1B27, muted #676072, primary #5B39B7, on-primary white.
+- Dark: background #17141E, card #292433, text #F5F2FA, muted #B9B4C1, primary #C1ADFF, on-primary #22193C.
+- The light/dark card text and state pairs have calculated contrast ratios above 4.5:1; primary-action text also meets that target. High contrast uses Windows system colors.
+- Keep the status card opaque and readable. Glass is reserved for the transient brightness control: thin rim, substantially clear center, low tint, subtle bounded edge refraction and dispersion. The optical mode samples a small window area only when explicitly selected; it is not the native system brightness OSD.
+
+## Interaction
+
+- Separate screen status from shortcut status: never report an active keyboard filter as an active shortcut set.
+- Make recovery reachable with the mouse; use native button semantics and at least 44 design units in main dashboard action height.
+- Preserve original connection restrictions, conflict validation, and emergency pause; recovery does not enable shielding.
+- Prefer useful action hints over repeating status. Keep the interface usable without decorative motion. No new runtime dependencies or external background capture.
+- Brightness supports click/drag, existing keyboard alternatives, live coalesced writes, and confirmed readback. No hardware write occurs in preview mode.
+
+## Validation
+
+Windows CI checks real control bounds, target heights, contrast, recovery state, glass rendering and pixel geometry. Mixed-DPI visual inspection, real hardware readback, and accessibility technology testing require a Windows hardware session; don't describe those as verified until performed.

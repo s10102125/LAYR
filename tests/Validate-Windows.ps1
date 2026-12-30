@@ -162,6 +162,26 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
     $dir=$mockDir
     try{
         if($f.ClientSize.Width -ne 650 -or $in.Parent -ne $deviceOptions -or $ex.Parent -ne $deviceOptions -or $bArm.Parent -ne $f -or $bStop.Parent -ne $f){throw 'Dashboard/advanced separation failed'}
+        foreach($ctl in @($bArm,$bPauseShield,$bStop,$bStudio,$bOptions,$bResumeShot)){
+            if($ctl.Height -lt 44){throw 'Dashboard action target too small'}
+        }
+        if(!$highContrast -and (!$homeCard.Region -or $homeCard.Region.IsVisible(0,0) -or !$homeCard.Region.IsVisible(300,130))){throw 'Dashboard card radius regression'}
+        foreach($ctl in @($homeShortcut,$homeShortcutHint,$homeDivider,$bResumeShot,$homeInternal,$homeExternal)){
+            if(!$homeCard.ClientRectangle.Contains($ctl.Bounds)){throw 'Dashboard status content out of bounds'}
+        }
+        if($homeShortcutHint.Bounds.IntersectsWith($bResumeShot.Bounds) -or $homeShortcut.Bounds.IntersectsWith($bResumeShot.Bounds) -or $homeCard.Bounds.IntersectsWith($nextStep.Bounds)){throw 'Dashboard status or action overlaps'}
+        function UiLuminance([Drawing.Color]$c){
+            $linear=@(foreach($v in @($c.R,$c.G,$c.B)){$x=$v/255.0;if($x -le 0.04045){$x/12.92}else{[Math]::Pow(($x+0.055)/1.055,2.4)}})
+            return 0.2126*$linear[0]+0.7152*$linear[1]+0.0722*$linear[2]
+        }
+        function UiContrast([Drawing.Color]$a,[Drawing.Color]$b){
+            $x=UiLuminance $a;$y=UiLuminance $b
+            return ([Math]::Max($x,$y)+0.05)/([Math]::Min($x,$y)+0.05)
+        }
+        if(!$highContrast){
+            foreach($c in @($ink,$muted,$goodInk,$waitInk,$dangerInk)){if((UiContrast $c $surface) -lt 4.5){throw 'Dashboard semantic text insufficient contrast'}}
+            if((UiContrast $primary $primaryText) -lt 4.5){throw 'Primary button insufficient contrast'}
+        }
         foreach($ctl in @($bArm,$bPauseShield,$bStop,$bStudio,$bOptions,$homeCard,$nextStep)){
             if(!$f.ClientRectangle.Contains($ctl.Bounds)){throw 'Dashboard control out of bounds'}
         }
@@ -183,9 +203,9 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
         $script:filter.Status='屏蔽已確認'
         $status.Text='指定外接鍵盤連線未確認，快捷鍵暫停'
         Refresh-ShieldUi
-        if($status.Text -ne $script:filter.Status -or $homeShortcut.Text -notmatch '等待指定外接鍵盤' -or !$homeCard.ClientRectangle.Contains($homeShortcut.Bounds)){throw 'Independent live blocking/shortcut state regression'}
+        if($status.Text -ne $script:filter.Status -or $homeShortcut.Text -notmatch '等待指定外接鍵盤' -or $homeShortcutHint.Text -notmatch '指定鍵盤' -or !$homeCard.ClientRectangle.Contains($homeShortcut.Bounds)){throw 'Independent live blocking/shortcut state regression'}
         $script:shotWanted=1;Refresh-ShieldUi
-        if($homeShortcut.Text -ne '已啟用' -or $status.Text -ne $script:filter.Status -or !$bResumeShot.Enabled -or $bResumeShot.Parent -ne $homeCard -or !$homeCard.ClientRectangle.Contains($bResumeShot.Bounds) -or $homeShortcut.Bounds.IntersectsWith($bResumeShot.Bounds)){throw 'Shortcut reconnect left stale dashboard warning'}
+        if($homeShortcut.Text -ne '已啟用' -or $homeShortcutHint.Text -or $status.Text -ne $script:filter.Status -or !$bResumeShot.Enabled -or $bResumeShot.Parent -ne $homeCard -or !$homeCard.ClientRectangle.Contains($bResumeShot.Bounds) -or $homeShortcut.Bounds.IntersectsWith($bResumeShot.Bounds)){throw 'Shortcut reconnect left stale dashboard warning'}
 
         $script:filter.IsBlocked=$false;$script:filter.Status='等候指定外接鍵盤・內建鍵盤未屏蔽';Refresh-ShieldUi
         if($bArm.Enabled -or $nextStep.Text -notmatch '不必再按啟用' -or (Can-RememberShield $script:filter $false)){throw 'Reconnect UI regression'}
@@ -196,7 +216,7 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
         $deviceOptions.Dispose();$f.Dispose();Remove-Item -LiteralPath $mockDir -Force -Recurse
     }
 }
-Write-Host 'Actual dashboard controls, safe shortcut resume plan, device gates, one-consent gate, no typing test and recovery states passed.'
+Write-Host 'Actual dashboard controls, 44px action targets, rounded card, contrast, separated status and hints, safe shortcut resume plan and recovery states passed.'
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.Core.dll'
@@ -954,7 +974,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         if($clearGlass.GetPixel(80,22).R -gt 15 -or $clearGlass.GetPixel(220,22).R -lt 235){throw 'Clear liquid glass obscured source color'}
         if([KeySwitch21.LiquidGlassMaterial]::ContrastInk($clearGlass,$left).ToArgb() -ne [Drawing.Color]::White.ToArgb() -or
            [KeySwitch21.LiquidGlassMaterial]::ContrastInk($clearGlass,$right).ToArgb() -ne [Drawing.Color]::Black.ToArgb()){throw 'Rendered optical material contrast regression'}
-        if([KeySwitch21.GlassOptions]::Default.Blur -ne 0 -or [KeySwitch21.GlassOptions]::Default.BorderOpacity -ne 85){throw 'Clear preset default regression'}
+        if([KeySwitch21.GlassOptions]::Default.Blur -ne 0 -or [KeySwitch21.GlassOptions]::Default.BorderOpacity -ne 78 -or [KeySwitch21.GlassOptions]::Default.BorderWidth -ne 9 -or [KeySwitch21.GlassOptions]::Default.Dispersion -ne 2){throw 'Clear preset default regression'}
       }finally{if($clearGlass){$clearGlass.Dispose()};$split.Dispose()}
       Write-Host 'Clear glass color retention, separate light/dark area contrast and preset passed.'
       $synthetic=[Drawing.Bitmap]::new(120,60,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -973,6 +993,11 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $different=$false
         for($yy=3;$yy -lt 57;$yy+=5){for($xx=3;$xx -lt 117;$xx+=5){if($prism.GetPixel($xx,$yy).ToArgb() -ne $blurred.GetPixel($xx,$yy).ToArgb()){$different=$true}}}
         if(!$different){throw 'Interior blur did not alter texture'}
+        $clear=[KeySwitch21.LiquidGlassMaterial]::Render($synthetic,[KeySwitch21.GlassOptions]::Default,$false)
+        try{
+          $center=$synthetic.GetPixel(60,30);$renderedCenter=$clear.GetPixel(60,30)
+          if([Math]::Abs([int]$renderedCenter.R-[int]$center.R) -gt 9 -or [Math]::Abs([int]$renderedCenter.B-[int]$center.B) -gt 9){throw 'Thin glass center lost background clarity'}
+        }finally{$clear.Dispose()}
       }finally{foreach($image in @($synthetic,$plain,$bent,$prism,$blurred)){if($image){$image.Dispose()}}}
       Write-Host 'Liquid glass bounded capture policy, opt-in, synthetic refraction, dispersion, blur and setting roundtrip passed (no desktop pixels sampled).'
       $layerOverlay=New-Object KeySwitch21.BrightnessOverlay
