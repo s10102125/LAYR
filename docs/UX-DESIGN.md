@@ -31,3 +31,8 @@ The guide distinguishes an actual refracted backdrop from frosted blur. The glas
 ## 4.1.18 adjustable glass height
 
 Panel height (48–100 DIP) is independent from track thickness. The narrow layout reflows into a single row; text and icon geometry are not vertically squashed. The standard and tall layouts use two rows. A small, lightly shaded glass disc houses a custom sun glyph, while an inset, translucent rail and a flattened rounded lens thumb replace the dark solid progress block and detached circular thumb. Actual desktop samples are discarded on geometric change: no private pixels are stretched or automatically recaptured. Synthetic artwork may be regenerated. Preview remains open while settings are open.
+
+
+## 4.1.19 configurable controls and hover lifecycle
+
+The default is an understated fluid rail without a protruding thumb, with slim-grip and glass-capsule alternatives. The custom outline sun has no decorative medallion; a solid sun or no icon is selectable. Corner radius is independent of height and is clamped to the actual glass boundary. The analytic optical distance field and hover containment follow the rounded shape. The floating control fades after the chosen 2–10 second idle duration (default 5); pointer hover and drag renew the timer, and leaving begins a fresh countdown, without permanent pinning. A real desktop texture is discarded when height or radius changes; synthetic sample art can safely be regenerated. Separate appearance controls from optical tuning in the settings layout.
