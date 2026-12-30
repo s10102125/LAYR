@@ -855,11 +855,11 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       }finally{foreach($image in @($synthetic,$plain,$bent,$prism,$blurred)){if($image){$image.Dispose()}}}
       Write-Host 'Liquid glass bounded capture policy, opt-in, synthetic refraction, dispersion, blur and setting roundtrip passed (no desktop pixels sampled).'
       $layerOverlay=New-Object KeySwitch21.BrightnessOverlay
-      $syntheticTexture=[Drawing.Bitmap]::new(316,66,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      $syntheticTexture=[Drawing.Bitmap]::new(300,44,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
       $alphaArt=$null
       try{
         $paint=[Drawing.Graphics]::FromImage($syntheticTexture);try{$paint.Clear([Drawing.Color]::FromArgb(45,105,140))}finally{$paint.Dispose()}
-        $layerOverlay.SetGlassOptions([KeySwitch21.GlassOptions]::new($true,22,3,2,18,15,51,245))
+        $layerOverlay.SetGlassOptions([KeySwitch21.GlassOptions]::new($true,28,4,0,14,20,85,280))
         $layerOverlay.PreviewTexture($syntheticTexture,$area)
         if(!$layerOverlay.Visible -or !$layerOverlay.OpticalTextureActive){throw ('Synthetic optical overlay presentation failed: visible='+$layerOverlay.Visible+' texture='+$layerOverlay.OpticalTextureActive+' layered='+$layerOverlay.PixelGlassActive)}
         $alphaArt=$layerOverlay.RenderOpticalPreview($syntheticTexture)
@@ -1067,7 +1067,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $restored=Convert-RestoreSettings $data $machine
       if($restored.BrightnessGlass.Mode -ne 'Acrylic'){throw 'Backup silently opted into desktop sampling'}
       $machineOptical=$machine | Select-Object *
-      $machineOptical | Add-Member -NotePropertyName BrightnessGlass -NotePropertyValue (Glass-SettingsRecord ([KeySwitch21.GlassOptions]::new($true,22,3,2,18,15,51,245)))
+      $machineOptical | Add-Member -NotePropertyName BrightnessGlass -NotePropertyValue (Glass-SettingsRecord ([KeySwitch21.GlassOptions]::new($true,28,4,0,14,20,85,280)))
       if((Convert-RestoreSettings $data $machineOptical).BrightnessGlass.Mode -ne 'Optical'){throw 'Existing local material choice lost in restore'}
       if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoShield -or $restored.AutoShieldInternal -or $restored.AutoShieldExternal -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices -or $restored.CaptureFolder -ne $machine.CaptureFolder){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
       if(@($restored.Profiles | Where-Object {$_.ShortcutsEnabled -or $_.AdvancedEnabled -or $_.FunctionRowsEnabled}).Count){throw 'Inactive profile restored enabled'}

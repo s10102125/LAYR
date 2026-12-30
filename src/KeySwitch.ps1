@@ -1384,7 +1384,7 @@ namespace KeySwitch21 {
       BorderOpacity=Clamp(borderOpacity,0,100);Shape=Clamp(shape,100,350);
     }
     static int Clamp(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
-    public static GlassOptions Default{get{return new GlassOptions(false,22,3,2,18,15,51,245);}}
+    public static GlassOptions Default{get{return new GlassOptions(false,28,4,0,14,20,85,280);}}
     public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape;}
   }
   public static class LiquidGlassMaterial {
@@ -1448,7 +1448,7 @@ namespace KeySwitch21 {
       int w=input.Width,h=input.Height;byte[] raw=null,temp=null,soft=null,result=null;Bitmap output=null;
       try{
         raw=Pixels(input);temp=new byte[raw.Length];soft=new byte[raw.Length];result=new byte[raw.Length];
-        double scale=h/66.0;
+        double scale=h/44.0;
         int blur=(int)Math.Round(o.Blur*scale);BlurPass(raw,temp,w,h,blur,true);BlurPass(temp,soft,w,h,blur,false);
         double radius=h*0.43,band=Math.Max(1,o.Band*scale),strength=o.Refraction*scale,dispersion=o.Dispersion*scale;
         double shape=o.Shape/100.0;
@@ -1463,17 +1463,16 @@ namespace KeySwitch21 {
           double edge=Math.Pow(Clamp(1-distance/band,0,1),shape);
           double sx=x-nx*strength*edge,sy=y-ny*strength*edge;
           int i=(y*w+x)*4;
-          double luminance=Sample(soft,w,h,sx,sy,2)*0.2126+Sample(soft,w,h,sx,sy,1)*0.7152+Sample(soft,w,h,sx,sy,0)*0.0722;
-          // Preserve actual scene color wherever contrast permits; tint only as
-          // much as needed for legible foreground against bright/dark content.
-          double tint=light?Clamp(Math.Max(.22,(180-luminance)/Math.Max(1,248-luminance)),.22,.70):
-            Clamp(Math.Max(.24,(luminance-116)/Math.Max(1,luminance-30)),.24,.70);
+          // Clear glass: almost no tint, so the color comes from the screen
+          // behind the capsule instead of a baked-in dark/light wash.
+          // Foreground legibility is handled by text shadow in RenderMaterial.
+          double tint=0.04;
           for(int c=0;c<3;c++){
             // Bitmap channels are B,G,R. Opposite offsets are applied to blue/red.
             double shift=(c-1)*dispersion*edge;
             double value=Sample(soft,w,h,sx+nx*shift,sy+ny*shift,c);
             double baseColor=light?248:(c==0?35:c==1?29:25);
-            result[i+c]=(byte)Clamp(Math.Round(value*(1-tint)+baseColor*tint),0,255);
+            result[i+c]=(byte)Clamp(Math.Round(value*(1-tint)+baseColor*tint+edge*20),0,255);
           }
           result[i+3]=255;
         }
@@ -1682,10 +1681,10 @@ namespace KeySwitch21 {
       MaterialMode=MaterialReason="not-previewed";
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.Dpi;
-      ClientSize=new Size(316,66);BackColor=Color.FromArgb(31,33,38);
+      ClientSize=new Size(300,44);BackColor=Color.FromArgb(31,33,38);
       DoubleBuffered=true;Font=new Font("Microsoft JhengHei UI",10F);
-      labelFont=new Font("Microsoft JhengHei UI",13.5F,FontStyle.Regular,GraphicsUnit.Pixel);
-      valueFont=new Font("Segoe UI",20F,FontStyle.Bold,GraphicsUnit.Pixel);
+      labelFont=new Font("Microsoft JhengHei UI",13F,FontStyle.Regular,GraphicsUnit.Pixel);
+      valueFont=new Font("Segoe UI",17F,FontStyle.Bold,GraphicsUnit.Pixel);
       timer=new System.Windows.Forms.Timer();timer.Interval=16;timer.Tick+=delegate{Advance();};
       SetGlassRegion();
     }
@@ -1860,9 +1859,9 @@ namespace KeySwitch21 {
       g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
       g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-      float sx=ClientSize.Width/316F, sy=ClientSize.Height/66F;
+      float sx=ClientSize.Width/300F, sy=ClientSize.Height/44F;
       g.ScaleTransform(sx,sy);
-      var body=new RectangleF(1.2F,1.2F,313.6F,63.6F);
+      var body=new RectangleF(1F,1F,298F,42F);
       Color top=highContrast?SystemColors.Window:light?Color.FromArgb(249,250,252):Color.FromArgb(44,47,54);
       Color bottom=highContrast?SystemColors.Window:light?Color.FromArgb(229,233,239):Color.FromArgb(24,27,34);
       if(acrylic){
@@ -1873,7 +1872,7 @@ namespace KeySwitch21 {
       Color outlineBottom=highContrast?SystemColors.WindowText:Color.FromArgb(texture!=null?options.BorderOpacity*75/100:40,255,255,255);
       Color track=highContrast?SystemColors.Control:light?Color.FromArgb(70,70,82,98):Color.FromArgb(65,245,247,250);
       Color filled=highContrast?SystemColors.Highlight:light?Color.FromArgb(45,55,72):Color.FromArgb(246,249,255);
-      using(var capsule=Round(body,31.5F))
+      using(var capsule=Round(body,21F))
       using(var material=new System.Drawing.Drawing2D.LinearGradientBrush(body,top,bottom,90F))
       using(var rim=new System.Drawing.Drawing2D.LinearGradientBrush(body,outlineTop,outlineBottom,90F))
       using(var edge=new Pen(rim,Math.Max(0.1F,texture!=null?options.BorderWidth/10F:0.85F))){
@@ -1881,39 +1880,50 @@ namespace KeySwitch21 {
           // TextureBrush path fill preserves antialiasing at the boundary,
           // unlike SetClip followed by DrawImage.
           using(var brush=new TextureBrush(texture,System.Drawing.Drawing2D.WrapMode.Clamp)){
-            brush.ScaleTransform(316F/texture.Width,66F/texture.Height);
+            brush.ScaleTransform(300F/texture.Width,44F/texture.Height);
             g.FillPath(brush,capsule);
           }
         }else g.FillPath(material,capsule);
         if(texture==null||options.BorderWidth>0&&options.BorderOpacity>0)g.DrawPath(edge,capsule);
       }
       // Simple sun glyph, no inner plastic-looking ring or duplicated highlight.
-      using(var pen=new Pen(ForeColor,1.7F)){
-        pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
-        g.DrawEllipse(pen,27,25,16,16);
-        for(int i=0;i<8;i++){
-          double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
-          g.DrawLine(pen,35+x*11,33+y*11,35+x*14,33+y*14);
+      // Foreground gets a contrasting shadow instead of a tinted body, so
+      // the glass stays clear while text remains legible on any backdrop.
+      Color shadowColor=highContrast?Color.Transparent:light?Color.FromArgb(170,255,255,255):Color.FromArgb(170,0,0,0);
+      for(int pass=0;pass<2;pass++){
+        float off=pass==0?1F:0F;
+        using(var pen=new Pen(pass==0?shadowColor:ForeColor,1.6F)){
+          pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+          g.DrawEllipse(pen,20+off,15+off,14,14);
+          for(int i=0;i<8;i++){
+            double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
+            g.DrawLine(pen,27+off+x*10,22+off+y*10,27+off+x*13,22+off+y*13);
+          }
         }
       }
       using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
       using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center})
-      using(var ink=new SolidBrush(ForeColor)){
+      using(var ink=new SolidBrush(ForeColor))
+      using(var shadow=new SolidBrush(shadowColor)){
+        System.Action<string,Font,RectangleF,StringFormat> drawText=delegate(string text,Font font,RectangleF rect,StringFormat format){
+          g.DrawString(text,font,shadow,new RectangleF(rect.X+1,rect.Y+1,rect.Width,rect.Height),format);
+          g.DrawString(text,font,ink,rect,format);
+        };
         if(percent<0){
           if(pendingReadback){
-            g.DrawString("已送出亮度調整",labelFont,ink,new RectangleF(62,9,235,25),titleFormat);
-            g.DrawString("等待螢幕回報，尚未確認",labelFont,ink,new RectangleF(62,31,235,24),titleFormat);
-          }else g.DrawString(limited?"已達亮度界限":"亮度已調整",labelFont,ink,new RectangleF(62,12,235,42),titleFormat);
+            drawText("已送出亮度調整",labelFont,new RectangleF(50,2,238,20),titleFormat);
+            drawText("等待螢幕回報，尚未確認",labelFont,new RectangleF(50,22,238,20),titleFormat);
+          }else drawText(limited?"已達亮度界限":"亮度已調整",labelFont,new RectangleF(50,7,238,30),titleFormat);
         }else{
-          g.DrawString(preview?"亮度預覽":"亮度",labelFont,ink,new RectangleF(62,9,135,23),titleFormat);
-          g.DrawString(percent+"%",valueFont,ink,new RectangleF(190,6,105,27),rightFormat);
-          var bar=new RectangleF(64,40,229,10);
-          using(var shape=Round(bar,5))
+          drawText(preview?"亮度預覽":"亮度",labelFont,new RectangleF(48,10,62,24),titleFormat);
+          drawText(percent+"%",valueFont,new RectangleF(232,8,54,28),rightFormat);
+          var bar=new RectangleF(112,19.5F,112,5);
+          using(var shape=Round(bar,2.5F))
           using(var brush=new SolidBrush(track))g.FillPath(brush,shape);
           float width=bar.Width*Math.Max(0,Math.Min(100,shownLevel))/100F;
           if(width>0){
             var progress=new RectangleF(bar.X,bar.Y,width,bar.Height);
-            using(var shape=Round(progress,5))
+            using(var shape=Round(progress,2.5F))
             using(var brush=new SolidBrush(filled))g.FillPath(brush,shape);
           }
         }
