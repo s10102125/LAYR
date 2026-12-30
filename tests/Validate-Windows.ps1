@@ -403,7 +403,7 @@ Write-Host 'Zero-mask fallback, bounded physical proof matching and reset passed
 & {
     $tokens=$null;$errors=$null
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
-    foreach($name in @('Invoke-RecoverySteps','Stop-Auto','Request-EmergencyRecovery','Pause-UI')){
+    foreach($name in @('Invoke-RecoverySteps','Stop-Auto','Request-EmergencyRecovery','Remember-ShortcutPause','Pause-UI')){
         $definition=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
         . ([scriptblock]::Create($definition.Extent.Text))
     }
@@ -444,7 +444,7 @@ Write-Host 'Zero-mask fallback, bounded physical proof matching and reset passed
 & {
     $tokens=$null;$errors=$null
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
-    foreach($name in @('Update-Shot','Exit-RecoveryDecision')){
+    foreach($name in @('Remember-ShortcutPause','Update-Shot','Exit-RecoveryDecision')){
         $definition=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
         . ([scriptblock]::Create($definition.Extent.Text))
     }
@@ -899,6 +899,17 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $overlay.Dismiss();if($overlay.Visible){throw 'Brightness overlay dismissal failed'}
         Write-Host 'Glass brightness capsule, live slider immediate/coalesced writes and cancel, readback gating, preview isolation, gradient render, progress interpolation and immediate dismissal passed (no physical brightness write).'
       }finally{$overlay.Dispose()}
+      $pixelAware=[KeySwitch21.BrightnessOverlay]::CreatePixelAware()
+      try{
+        $actualArea=[KeySwitch21.GlassPixelGeometry]::CursorWorkArea()
+        if($actualArea.Width -le 0){throw 'Physical work area unavailable'}
+        $pixelAware.Present(65,$false,$actualArea)
+        $physicalRect=[Drawing.Rectangle]::Empty;$physicalWork=[Drawing.Rectangle]::Empty
+        if(![KeySwitch21.GlassPixelGeometry]::TryGet($pixelAware.Handle,[ref]$physicalRect,[ref]$physicalWork) -or !$physicalWork.Contains($physicalRect)){throw 'Pixel-aware brightness HWND not on selected monitor'}
+        $crisp=$pixelAware.RenderPreview($false)
+        try{if($crisp.Width -ne $physicalRect.Width -or $crisp.Height -ne $physicalRect.Height){throw 'Pixel-aware render resolution does not match physical window'}}finally{$crisp.Dispose()}
+        Write-Host 'Pixel-aware popup render dimensions match actual HWND (CI display, mixed DPI still pending).'
+      }finally{$pixelAware.Dispose()}
       $nativeGlass=New-Object KeySwitch21.BrightnessOverlay
       try{
         $nativeGlass.Present(42,$false,$area)
