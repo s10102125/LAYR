@@ -854,7 +854,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $paint=[Drawing.Graphics]::FromImage($syntheticTexture);try{$paint.Clear([Drawing.Color]::FromArgb(45,105,140))}finally{$paint.Dispose()}
         $layerOverlay.SetGlassOptions([KeySwitch21.GlassOptions]::new($true,22,3,2,18,15,51,245))
         $layerOverlay.PreviewTexture($syntheticTexture,$area)
-        if(!$layerOverlay.Visible -or !$layerOverlay.OpticalTextureActive){throw 'Synthetic optical overlay presentation failed'}
+        if(!$layerOverlay.Visible -or !$layerOverlay.OpticalTextureActive){throw ('Synthetic optical overlay presentation failed: visible='+$layerOverlay.Visible+' texture='+$layerOverlay.OpticalTextureActive+' layered='+$layerOverlay.PixelGlassActive)}
         $alphaArt=$layerOverlay.RenderOpticalPreview($syntheticTexture)
         if($alphaArt.GetPixel(0,0).A -ne 0 -or $alphaArt.GetPixel([int]($alphaArt.Width/2),[int]($alphaArt.Height/2)).A -ne 255){throw 'Per-pixel transparent corner or opaque body regression'}
         $partial=$false

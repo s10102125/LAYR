@@ -1663,8 +1663,13 @@ namespace KeySwitch21 {
       if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}
       base.WndProc(ref m);
       if((m.Msg==0x031E||m.Msg==0x001A||m.Msg==0x031A)&&Visible&&!IsDisposed&&timer!=null){
-        // Reapply on DWM composition, system setting and theme changes.
-        ReadTheme();ResetOptics();DisablePixelGlass();ConfigureBackdrop();Invalidate();
+        // A generic setting notification during Show must not discard the
+        // freshly acquired optical texture unless the material policy changed.
+        bool wasLight=light,wasContrast=highContrast,wasTransparent=transparency;
+        ReadTheme();
+        if(wasLight!=light||wasContrast!=highContrast||wasTransparent!=transparency){
+          ResetOptics();DisablePixelGlass();ConfigureBackdrop();Invalidate();
+        }else if(m.Msg==0x031E&&!pixelGlass&&opticalTexture==null){ConfigureBackdrop();Invalidate();}
       }
     }
     static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF rect,float radius){
@@ -1686,7 +1691,9 @@ namespace KeySwitch21 {
     }
     protected override void OnSizeChanged(EventArgs e){
       base.OnSizeChanged(e);SetGlassRegion();
-      if(!pixelGlass){ReleaseGlassSurface();ReleaseOptics();}
+      // Handle creation and DPI autoscaling can resize the form before Show.
+      // Keep a completed texture until explicit cancellation; it is drawn scaled.
+      if(!pixelGlass)ReleaseGlassSurface();
     }
     void ReleaseGlassSurface(){if(glassSurface!=null){glassSurface.Dispose();glassSurface=null;}}
     public static bool NativeBackdropAllowed(bool prefer,bool transparencyEnabled,bool highContrastEnabled,bool composed){
@@ -1881,6 +1888,7 @@ namespace KeySwitch21 {
     // displays artwork only and never reads the desktop or sets hardware.
     public void PreviewTexture(Bitmap texture,Rectangle area){
       Dismiss();ReadTheme();preview=true;pendingReadback=false;percent=65;fromLevel=shownLevel=65;
+      var hwnd=Handle; // create and autoscale the window BEFORE attaching the texture
       Location=new Point(Math.Max(area.Left,area.Left+(area.Width-Width)/2),Math.Max(area.Top,area.Bottom-Height-36));
       opticalTexture=(Bitmap)texture.Clone();opticalBounds=Bounds;opticalLight=light;
       ShowPrepared();
