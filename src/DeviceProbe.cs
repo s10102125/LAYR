@@ -20,6 +20,50 @@ namespace KeySwitch22
         public string[] HardwareIds { get; set; }
         public bool Connected { get { return Problem==0 && (Kind=="USB" || (Kind=="Bluetooth" && DeviceProbe.BluetoothConnected(ContainerId))); } }
     }
+    // Exact device-instance PnP subscriptions. Callback never performs I/O, blocks, or unregisters.
+    public sealed class SelectedDeviceWatch : IDisposable {
+        [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+        struct Filter { public uint Size,Flags,Type,Reserved; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=200)] public string InstanceId; }
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate uint Change(IntPtr handle,IntPtr context,uint action,IntPtr data,uint size);
+        [DllImport("cfgmgr32.dll",ExactSpelling=true)]
+        static extern uint CM_Register_Notification(ref Filter filter,IntPtr context,Change callback,out IntPtr registration);
+        [DllImport("cfgmgr32.dll",ExactSpelling=true)]
+        static extern uint CM_Unregister_Notification(IntPtr registration);
+        readonly Change callback;
+        readonly Action changed;
+        readonly List<IntPtr> registrations=new List<IntPtr>();
+        // Only used on rare native unregister failure, to keep the delegate rooted until process exit.
+        static readonly List<SelectedDeviceWatch> retained=new List<SelectedDeviceWatch>();
+        volatile bool disposed;
+        public static bool InstanceAction(uint action){return action==7||action==8||action==9;}
+        public static bool ValidInstanceLength(string id){return !String.IsNullOrWhiteSpace(id)&&id.Length<200&&id.IndexOf('\0')<0;}
+        public static int FilterSize {get{return Marshal.SizeOf(typeof(Filter));}}
+        public bool Registered {get{return !disposed&&registrations.Count==2;}}
+        public SelectedDeviceWatch(string first,string second,Action onChanged){
+            changed=onChanged;callback=OnChange;
+            try{
+                if(!ValidInstanceLength(first)||!ValidInstanceLength(second)||String.Equals(first,second,StringComparison.OrdinalIgnoreCase))return;
+                Register(first);Register(second);
+            }catch{Dispose();}
+        }
+        void Register(string id){
+            Filter f=new Filter{Size=(uint)Marshal.SizeOf(typeof(Filter)),Type=2,InstanceId=id};
+            IntPtr r;
+            if(CM_Register_Notification(ref f,IntPtr.Zero,callback,out r)!=0||r==IntPtr.Zero)throw new InvalidOperationException("Selected device notification registration failed.");
+            registrations.Add(r);
+        }
+        uint OnChange(IntPtr handle,IntPtr context,uint action,IntPtr data,uint size){
+            try{if(!disposed&&InstanceAction(action)&&changed!=null)changed();}catch{}
+            return 0;
+        }
+        public void Dispose(){
+            disposed=true;bool failed=false;
+            foreach(IntPtr r in registrations)try{if(CM_Unregister_Notification(r)!=0)failed=true;}catch{failed=true;}
+            registrations.Clear();
+            if(failed)lock(retained)retained.Add(this);
+        }
+    }
     public static class DeviceProbe
     {
         static readonly Guid KeyboardClass = new Guid("4d36e96b-e325-11ce-bfc1-08002be10318");
@@ -108,6 +152,19 @@ namespace KeySwitch22
         {
             var sb = new StringBuilder(1024);
             return CM_Get_Device_IDW(devInst,sb,(uint)sb.Capacity,0)==0 ? sb.ToString() : null;
+        }
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+        static extern uint CM_Locate_DevNodeW(out uint devInst,string id,uint flags);
+        // Fast positive presence proof is only supplementary to the complete periodic inventory.
+        // A missing, stopped or problem-marked endpoint is never treated as present.
+        public static bool StartedHealthy(uint status,uint problem){return (status&8)!=0&&(status&DN_HAS_PROBLEM)==0&&problem==0;}
+        public static bool ExactPresent(string id) {
+            if(!SelectedDeviceWatch.ValidInstanceLength(id))return false;
+            try{
+                uint node,status,problem;
+                return CM_Locate_DevNodeW(out node,id,0)==0&&String.Equals(Id(node),id,StringComparison.OrdinalIgnoreCase)&&
+                    CM_Get_DevNode_Status(out status,out problem,node,0)==0&&StartedHealthy(status,problem);
+            }catch{return false;}
         }
         static int Problem(uint devInst)
         {

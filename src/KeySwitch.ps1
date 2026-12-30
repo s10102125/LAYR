@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.5 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.6 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.5 Beta' 500 29 126 26
+$ver=Label '4.1.6 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1217,6 +1217,147 @@ namespace KeySwitch21 {
     }
     void heightAdjust(bool saved){ClientSize=new Size(360,saved?116:92);}
     protected override void Dispose(bool disposing){if(disposing){ClearEditor();timer.Dispose();}base.Dispose(disposing);}
+  }
+  // Native Windows toast with a bounded in-process activation lifetime. If WinRT is
+  // unavailable, use the existing system tray balloon, never a simulated toast form.
+  public static class SystemNotice {
+    public const string AppId="LAYR.KeyboardManager";
+    static Control owner;
+    static NotifyIcon tray;
+    static readonly List<Entry> entries=new List<Entry>();
+    static Entry balloon;
+    static readonly object gate=new object();
+    public static string LastMode {get;private set;}
+    public static void Configure(Control ui,NotifyIcon icon){owner=ui;tray=icon;}
+    static string Escape(string s){return System.Security.SecurityElement.Escape(s??"");}
+    public static string BuildXml(string title,string detail,string secondaryLabel){
+      return "<toast launch=\"primary\"><visual><binding template=\"ToastGeneric\"><text>"+Escape(title)+"</text><text>"+Escape(detail)+"</text></binding></visual>"+
+        (String.IsNullOrEmpty(secondaryLabel)?"":"<actions><action content=\""+Escape(secondaryLabel)+"\" arguments=\"secondary\" activationType=\"foreground\"/></actions>")+"</toast>";
+    }
+    public static bool SecondarySelected(string args){return String.Equals(args,"secondary",StringComparison.Ordinal);}
+    static Type WinRt(string full,string ns){return Type.GetType(full+", "+ns+", ContentType=WindowsRuntime",true);}
+    sealed class Entry {
+      internal object Toast; internal Action Primary,Secondary,Cleanup; internal DateTime Expires;
+      internal string Title,Detail;internal bool Warning,TrayShown;
+      internal System.Reflection.EventInfo Event,FailedEvent;
+      internal Delegate Handler,FailedHandler;internal object Token,FailedToken;
+      int completed;
+      internal bool Done{get{return System.Threading.Interlocked.CompareExchange(ref completed,0,0)!=0;}}
+      internal void Attach(object toast,Type type){
+        Toast=toast;
+        Event=type.GetEvent("Activated");
+        if(Event==null)throw new InvalidOperationException("Toast activation unavailable.");
+        Handler=Delegate.CreateDelegate(Event.EventHandlerType,this,GetType().GetMethod("OnActivated"));
+        Token=Event.GetAddMethod().Invoke(toast,new object[]{Handler});
+        try{
+          FailedEvent=type.GetEvent("Failed");
+          if(FailedEvent!=null){
+            FailedHandler=Delegate.CreateDelegate(FailedEvent.EventHandlerType,this,GetType().GetMethod("OnFailed"));
+            FailedToken=FailedEvent.GetAddMethod().Invoke(toast,new object[]{FailedHandler});
+          }
+        }catch{} // immediate failure is still handled by Show exceptions
+      }
+      internal void Detach(){
+        if(Toast==null)return;
+        try{if(Event!=null&&Handler!=null)Event.GetRemoveMethod().Invoke(Toast,new[]{Token??(object)Handler});}catch{}
+        try{if(FailedEvent!=null&&FailedHandler!=null)FailedEvent.GetRemoveMethod().Invoke(Toast,new[]{FailedToken??(object)FailedHandler});}catch{}
+        Toast=null;
+      }
+      public void OnActivated(object sender,object args){
+        string invoked="";
+        try{
+          Type t=WinRt("Windows.UI.Notifications.ToastActivatedEventArgs","Windows.UI.Notifications");
+          invoked=(string)t.GetProperty("Arguments").GetValue(args,null);
+        }catch{}
+        Finish(SecondarySelected(invoked)?Secondary:Primary);
+      }
+      // Don't draw a second faux notification if Windows rejects delivery asynchronously.
+      public void OnFailed(object sender,object args){
+        try{if(owner!=null&&!owner.IsDisposed&&owner.IsHandleCreated){owner.BeginInvoke(new Action(delegate{if(!Done){Detach();if(!ShowTray(this))Finish(null);}}));return;}}catch{}
+        Finish(null);
+      }
+      internal void Finish(Action action){
+        if(System.Threading.Interlocked.Exchange(ref completed,1)!=0)return;
+        Action work=delegate{
+          try{if(action!=null&&DateTime.UtcNow<=Expires)action();}catch{}
+          finally{Detach();if(Cleanup!=null)try{Cleanup();}catch{}Primary=Secondary=Cleanup=null;}
+        };
+        try{if(owner!=null&&!owner.IsDisposed&&owner.IsHandleCreated){owner.BeginInvoke(work);return;}}catch{}
+        // If the UI is gone, only free resources; never invoke PowerShell from a WinRT thread.
+        Detach();if(Cleanup!=null)try{Cleanup();}catch{}Primary=Secondary=Cleanup=null;
+      }
+    }
+    // Verify XML, WinRT projection and activation subscription without showing a notification.
+    public static string CheckBinding(){
+      var entry=new Entry();
+      try{
+        Type xmlType=WinRt("Windows.Data.Xml.Dom.XmlDocument","Windows.Data.Xml.Dom");
+        object xml=Activator.CreateInstance(xmlType);
+        xmlType.GetMethod("LoadXml",new[]{typeof(string)}).Invoke(xml,new object[]{BuildXml("LAYR","test",null)});
+        Type toastType=WinRt("Windows.UI.Notifications.ToastNotification","Windows.UI.Notifications");
+        object toast=Activator.CreateInstance(toastType,new[]{xml});entry.Attach(toast,toastType);
+        return "";
+      }catch(Exception e){return e.GetBaseException().Message;}finally{entry.Detach();}
+    }
+    public static void Sweep(){Prune();}
+    static void Prune(){
+      lock(gate){
+        for(int i=entries.Count-1;i>=0;i--)if(entries[i].Done||entries[i].Expires<DateTime.UtcNow){entries[i].Finish(null);entries.RemoveAt(i);}
+        while(entries.Count>12){entries[0].Finish(null);entries.RemoveAt(0);}
+        int snapshots=0;
+        for(int i=entries.Count-1;i>=0;i--)if(entries[i].Cleanup!=null&&!entries[i].Done){
+          if(++snapshots>3){entries[i].Finish(null);entries.RemoveAt(i);}
+        }
+      }
+    }
+    static bool ShowTray(Entry entry){
+      if(entry.Done||tray==null)return false;
+      if(entry.TrayShown)return true;
+      try{
+        if(balloon!=null&&balloon!=entry)balloon.Finish(null);
+        balloon=entry;lock(gate)if(!entries.Contains(entry))entries.Add(entry);Prune();
+        tray.ShowBalloonTip(5000,entry.Title,entry.Detail,entry.Warning?ToolTipIcon.Warning:ToolTipIcon.Info);
+        entry.TrayShown=true;LastMode="Windows tray notification";return true;
+      }catch{return false;}
+    }
+    public static bool Show(string title,string detail,Action open,Action secondary,string label,Action cleanup,bool warning){
+      Prune();
+      var entry=new Entry{Primary=open,Secondary=secondary,Cleanup=cleanup,Expires=DateTime.UtcNow.AddMinutes(10),Title=title,Detail=detail,Warning=warning};
+      try{
+        Type manager=WinRt("Windows.UI.Notifications.ToastNotificationManager","Windows.UI.Notifications");
+        Type notifierType=WinRt("Windows.UI.Notifications.ToastNotifier","Windows.UI.Notifications");
+        object notifier=manager.GetMethod("CreateToastNotifier",new[]{typeof(string)}).Invoke(null,new object[]{AppId});
+        // Respect system notification settings including disabled-by-policy.
+        object setting=notifierType.GetProperty("Setting").GetValue(notifier,null);
+        int state=Convert.ToInt32(setting);
+        if(state>=1&&state<=3){LastMode="Windows notifications disabled";entry.Finish(null);return true;}
+        if(state!=0)throw new InvalidOperationException("Windows toast registration unavailable.");
+        Type xmlType=WinRt("Windows.Data.Xml.Dom.XmlDocument","Windows.Data.Xml.Dom");
+        object xml=Activator.CreateInstance(xmlType);
+        xmlType.GetMethod("LoadXml",new[]{typeof(string)}).Invoke(xml,new object[]{BuildXml(title,detail,label)});
+        Type toastType=WinRt("Windows.UI.Notifications.ToastNotification","Windows.UI.Notifications");
+        object toast=Activator.CreateInstance(toastType,new[]{xml});
+        entry.Attach(toast,toastType);
+        try{toastType.GetProperty("ExpirationTime").SetValue(toast,new DateTimeOffset(entry.Expires),null);}catch{}
+        lock(gate)entries.Add(entry);Prune();
+        notifierType.GetMethod("Show",new[]{toastType}).Invoke(notifier,new[]{toast});
+        LastMode="Windows toast";return true;
+      }catch{
+        entry.Detach();
+        // WinForms NotifyIcon invokes the Windows shell; Windows still decides whether to show it.
+        if(ShowTray(entry))return true;
+        LastMode="Unavailable";entry.Finish(null);return false;
+      }
+    }
+    public static bool BalloonClicked(){
+      Entry entry=balloon;balloon=null;
+      if(entry==null||entry.Done)return false;
+      entry.Finish(entry.Primary);return true;
+    }
+    public static void Shutdown(){
+      lock(gate){foreach(Entry entry in entries)entry.Finish(null);entries.Clear();balloon=null;}
+      owner=null;tray=null;
+    }
   }
   // A non-interactive, non-activating brightness indicator; not a Windows shell slider.
   // The bar uses read-back data only, never a guessed target value.
@@ -2007,31 +2148,45 @@ namespace KeySwitch21 {
         }finally{image.Dispose();if(completed!=null)completed(error);}
       },System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.None,System.Threading.Tasks.TaskScheduler.Default);
     }
-    static ScreenshotToast feedback, keyboardFeedback;
+    static Control feedbackOwner;
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    public static void ConfigureFeedback(Control ui,NotifyIcon tray){
+      feedbackOwner=ui;SystemNotice.Configure(ui,tray);
+    }
     static void HideCaptureFeedback(){
       HideBrightnessOverlay();
-      if(feedback!=null&&feedback.Visible){try{feedback.Dismiss();DwmFlush();}catch{}}
     }
     public static bool CaptureNoticesEnabled=true;
     public static bool ShouldNotify(bool success,bool enabled){return !success||enabled;}
     static void ShowCaptureFeedback(bool ok,bool save,Bitmap image){
       if(!ShouldNotify(ok,CaptureNoticesEnabled))return;
+      Bitmap snapshot=null;
       try{
-        if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
-        feedback.Present(ok,save,LastSavedPath,LastCaptureError,image);
-      }catch{} // Notification failure must never turn a successful capture into an error.
+        // Keep bounded, ephemeral copies in memory for on-click editor handoff only.
+        if(ok&&image!=null&&(long)image.Width*image.Height<=16000000L)try{snapshot=(Bitmap)image.Clone();}catch{}
+        Bitmap owned=snapshot;string saved=ok&&save?LastSavedPath:null;
+        Action edit=null,folder=null,cleanup=null;
+        if(owned!=null){
+          edit=delegate{OpenCaptureEditor((Bitmap)owned.Clone(),delegate(string error){
+            if(!String.IsNullOrEmpty(error))PostFeedback(delegate{ShowDeviceFeedback("剪取工具","開啟編輯器未確認",error);});
+          });};
+          cleanup=delegate{owned.Dispose();};
+        }
+        if(!String.IsNullOrEmpty(saved))folder=delegate{
+          string path=Path.GetDirectoryName(saved);if(Directory.Exists(path))Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+path+"\"");
+        };
+        if(edit==null)edit=folder;
+        string title=ok?(save?"截圖已儲存":"已複製到剪貼簿"):"截圖失敗";
+        string detail=ok?(owned!=null?"點通知開啟剪取工具"+(save?"，或開啟存檔資料夾。":"；也可按 Ctrl + V 貼上。"):(save?(saved??""):"可使用 Ctrl + V 貼上圖片")):(LastCaptureError??"");
+        SystemNotice.Show(title,detail,edit,owned!=null?folder:null,owned!=null&&folder!=null?"開啟資料夾":null,cleanup,!ok);
+      }catch{if(snapshot!=null)snapshot.Dispose();} // notification can never invalidate capture
     }
     public static bool ShowDeviceFeedback(string category,string title,string message){return ShowDeviceFeedback(category,title,message,null,null);}
     public static bool ShowDeviceFeedback(string category,string title,string message,Action open,Action recover){
-      try{
-        if(category=="鍵盤切換"){
-          if(keyboardFeedback==null||keyboardFeedback.IsDisposed)keyboardFeedback=new ScreenshotToast{BottomOffset=126};
-          keyboardFeedback.PresentStatus(category,title,message,open,recover);return true;
-        }
-        if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
-        feedback.PresentStatus(category,title,message);return true;
-      }catch{return false;}
+      return SystemNotice.Show(title,message,open,recover,recover!=null?"恢復內建鍵盤":null,null,recover!=null);
+    }
+    static void PostFeedback(Action action){
+      try{if(feedbackOwner!=null&&!feedbackOwner.IsDisposed&&feedbackOwner.IsHandleCreated)feedbackOwner.BeginInvoke(action);}catch{}
     }
     // Shared delivery path for actual screenshots and isolated synthetic-image tests.
     public static string DeliverCapture(Bitmap image,bool save,string folder) {
@@ -2126,11 +2281,12 @@ namespace KeySwitch21 {
       }
       base.WndProc(ref m);
     }
-    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(feedback!=null){feedback.Dispose();feedback=null;}if(keyboardFeedback!=null){keyboardFeedback.Dispose();keyboardFeedback=null;}if(brightnessOverlay!=null){brightnessOverlay.Dispose();brightnessOverlay=null;}DestroyHandle(); }
+    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(brightnessOverlay!=null){brightnessOverlay.Dispose();brightnessOverlay=null;}SystemNotice.Shutdown();feedbackOwner=null;DestroyHandle(); }
   }
 }
 '@
   $script:shotHelper=New-Object KeySwitch21.HotkeyWindow
+  [KeySwitch21.HotkeyWindow]::ConfigureFeedback($f,$tip)
   [KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices
   [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=if($script:cfg.CaptureFolder -is [string]){$script:cfg.CaptureFolder}else{'<invalid>'}
 }catch{Log "Screenshot helper unavailable: $_"}
@@ -3483,7 +3639,7 @@ function New-QuickPlan($settings,[string]$kind,[uint32]$key,[uint32]$mods,[uint3
     $r.AppName=if($action -eq 'LaunchApp'){Clean-AppLabel $appName}else{''}
     $fn=@($fn | Where-Object {$_.Key -ne $r.Key})+@($r);$fnOn=$true
   }elseif($kind -eq 'Shortcut'){
-    if(![KeySwitch21.HotkeyWindow]::AllowedKey($key,$mods)){throw '這個按鍵不適合全域快捷鍵。請選功能鍵、Ins、多媒體鍵，或搭配 Ctrl、Alt、Win 的組合。'}
+    if(![KeySwitch21.HotkeyWindow]::AllowedKey($key,$mods)){throw '這個按鍵不適合全域快捷鍵。請選功能鍵、Ins、瀏覽器／多媒體鍵，或搭配 Ctrl、Alt、Win 的組合。'}
     $matching=@($normal | Where-Object {$_.Key -eq $key -and $_.Modifiers -eq $mods})
     $apps=@($adv | Where-Object {$_.Key -eq $key -and $_.Modifiers -eq $mods -and $_.Gesture -eq 'Press' -and !$_.Scope -and $_.Action -eq 'LaunchApp'})
     $replace=($matching.Count+$apps.Count -gt 0)
@@ -3799,7 +3955,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.5 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.6 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3846,7 +4002,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.5 Beta'
+    'LAYR 4.1.6 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3936,7 +4092,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.5'){
+    if($latest -gt [version]'4.1.6'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -4104,7 +4260,7 @@ $btTimer.Add_Tick({
           if($changed -and $script:cfg.AutoProfile){Invalidate-ProfileRoute}
         }else{Clear-BluetoothStatus}
         $script:btPending=$null;$script:btExpired=$false
-        $script:btNext=$now+[long]($freq*0.65)
+        $script:btNext=[Math]::Max($now,($script:btStarted+[long]($freq*0.65)))
       }elseif(($now-$script:btStarted) -gt 2*$freq){
         # Do not start another operation until the old one completes.
         Clear-BluetoothStatus;$script:btExpired=$true
@@ -4209,6 +4365,7 @@ function Show-FilterNotice{
   $now=[Diagnostics.Stopwatch]::GetTimestamp()
   if($now -lt $script:filterNoticeNext){return}
   $notice=$script:filterNoticeQueue.Dequeue()
+  Log ("Keyboard notification: "+$notice.Title+" | "+$notice.Detail)
   if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
   $shown=$false
   if($script:shotHelper){
@@ -4219,9 +4376,12 @@ function Show-FilterNotice{
   if(!$shown){$icon=if($notice.IsFailure){[Windows.Forms.ToolTipIcon]::Warning}else{[Windows.Forms.ToolTipIcon]::Info};$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,$icon)}
   $script:filterNoticeNext=$now+([Diagnostics.Stopwatch]::Frequency*2)
 }
+$script:noticeSweepAt=0L
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=120
 $timer.Add_Tick({
+  $noticeNow=[Diagnostics.Stopwatch]::GetTimestamp()
+  if($script:shotHelper -and $noticeNow -ge $script:noticeSweepAt){[KeySwitch21.SystemNotice]::Sweep();$script:noticeSweepAt=$noticeNow+[Diagnostics.Stopwatch]::Frequency}
   if($script:deviceWatch -and $script:deviceWatch.PowerSerial -ne $script:lastPowerSerial){
     $script:lastPowerSerial=$script:deviceWatch.PowerSerial
     if($script:filter){$script:filter.RequestPowerPause();$script:armed=$false;$script:cfg.Armed=$false}
@@ -4243,7 +4403,7 @@ $timer.Add_Tick({
         if(!$script:shotConnected){$script:shotTaskId=''}
       }
     }
-    if($script:filter){if($hard){$script:filter.NotifyDeviceChange()}else{$script:filter.NotifyTopologyChange()}}else{$script:homeRescanAt=[Diagnostics.Stopwatch]::GetTimestamp()+[Diagnostics.Stopwatch]::Frequency}
+    if($script:filter){if($hard){$script:filter.NotifyBroadRemoval()}else{$script:filter.NotifyTopologyChange()}}else{$script:homeRescanAt=[Diagnostics.Stopwatch]::GetTimestamp()+[Diagnostics.Stopwatch]::Frequency}
   }
   if($script:filter){$script:homeRescanAt=0L}
   if($script:homeRescanAt -gt 0 -and [Diagnostics.Stopwatch]::GetTimestamp() -ge $script:homeRescanAt -and !$script:filter -and !$script:scanTask -and !$deviceOptions.Visible -and !$script:closing){$script:homeRescanAt=0L;Start-Scan 'simple'}
@@ -4474,7 +4634,7 @@ $mProfiles.Add_DropDownOpening({
 })
 $bGuide.Add_Click({Open-GettingStarted});$mGuide.Add_Click({Show-Window;Open-GettingStarted})
 $tip.Add_DoubleClick({Show-Window})
-$tip.Add_BalloonTipClicked({Open-KeyboardNotice})
+$tip.Add_BalloonTipClicked({if(!$script:shotHelper -or ![KeySwitch21.SystemNotice]::BalloonClicked()){Open-KeyboardNotice}})
 $mExit.Add_Click({
   if($script:exitWatch){return}
   Pause-UI -ForExit

@@ -60,6 +60,11 @@ namespace KeySwitch23
         public static bool FreshObservation(long started,long now,long maxAge){
             return started>=0&&now>=started&&maxAge>=0&&now-started<=maxAge;
         }
+        // Schedule valid scans from request start rather than completion. Never extend a stale safety lease.
+        public static long NextProbeAt(long started,long finished,long interval){return Math.Max(finished,started+interval);}
+        public static bool MayRefreshBroadRemoval(bool exactWatch,bool internalPresent,bool externalPresent,bool liveBluetooth){
+            return exactWatch&&internalPresent&&externalPresent&&liveBluetooth;
+        }
         public static bool PowerGap(long previous,long current){
             return current<previous || current-previous>TimeSpan.FromSeconds(5).Ticks;
         }
@@ -153,13 +158,16 @@ namespace KeySwitch23
             if(last==null||last.Title!="內建鍵盤恢復未確認")
                 notifications.Publish(RecoveryMessage(++noticeSerial,"failure",false));
         }
-        private int deviceRevision,topologyRevision;
+        private int deviceRevision,topologyRevision,broadRevision;
         public bool IsAwaitingProof { get { return awaitingProof; } }
         // The UI increments this on WM_DEVICECHANGE; the worker owns the driver context.
         public void NotifyDeviceChange(){Interlocked.Increment(ref deviceRevision);}
         // Generic topology/arrival events request an immediate selected-device check;
         // actual removal and power events still take the immediate release path.
         public void NotifyTopologyChange(){Interlocked.Increment(ref topologyRevision);}
+        // A broad removal is not necessarily either chosen keyboard. The worker checks
+        // both exact endpoints immediately; if any evidence is unavailable it releases.
+        public void NotifyBroadRemoval(){Interlocked.Increment(ref broadRevision);}
         private volatile string status = "準備中";
         private Thread worker;
         public bool IsRunning { get { return running; } }
@@ -314,21 +322,25 @@ namespace KeySwitch23
             IntPtr context=IntPtr.Zero,stroke=IntPtr.Zero;
             int target=0;
             Api api=null;
+            KeySwitch22.SelectedDeviceWatch exactWatch=null;
             string terminalError=null;
             try
             {
                 status="正在檢查驅動及指定外接鍵盤…";
                 api=new Api(dll);
+                exactWatch=new KeySwitch22.SelectedDeviceWatch(internalId,externalId,NotifyDeviceChange);
                 stroke=Marshal.AllocHGlobal(32);
                 var watch=Stopwatch.StartNew();
                 long lastSafe=-10000,nextProbe=0,started=0,nextMaskCheck=0;
                 long previousWall=DateTime.UtcNow.Ticks;
                 int revision=Interlocked.CompareExchange(ref deviceRevision,0,0);
                 int topology=Interlocked.CompareExchange(ref topologyRevision,0,0);
+                int broad=Interlocked.CompareExchange(ref broadRevision,0,0);
                 bool refresh=false,probeExpired=false;
                 bool valid=false,obsolete=false;
                 var proof=new AutomaticProof();
                 Task<KeySwitch22.KeyboardInfo[]> pending=null;
+                Task<bool> broadPresence=null;
                 while(!StopRequested())
                 {
                     long now=watch.ElapsedMilliseconds;
@@ -346,9 +358,32 @@ namespace KeySwitch23
                         lastSafe=-10000;nextProbe=now+180;
                         status="裝置已變更・正在安全確認外接鍵盤…";
                     }
+                    int currentBroad=Interlocked.CompareExchange(ref broadRevision,0,0);
+                    if(currentBroad!=broad){
+                        broad=currentBroad;refresh=true;obsolete=pending!=null;
+                        // Keep a live context only after fresh positive exact PnP presence
+                        // AND independent selected-instance removal subscriptions.
+                        bool keep=false;
+                        if(context!=IntPtr.Zero&&valid&&exactWatch.Registered){
+                            // Never reuse a previous broad event's proof. At most one query
+                            // in flight, and a slow or unavailable result releases the filter.
+                            if(broadPresence==null||broadPresence.IsCompleted){
+                                broadPresence=Task.Factory.StartNew<bool>(()=>ConnectionNoticeTracker.MayRefreshBroadRemoval(true,
+                                    KeySwitch22.DeviceProbe.ExactPresent(internalId),KeySwitch22.DeviceProbe.ExactPresent(externalId),LiveBluetooth()),
+                                    CancellationToken.None,TaskCreationOptions.None,TaskScheduler.Default);
+                                try{keep=broadPresence.Wait(150)&&broadPresence.Status==TaskStatus.RanToCompletion&&broadPresence.Result;}catch(AggregateException){}
+                            }
+                            keep=keep&&Interlocked.CompareExchange(ref deviceRevision,0,0)==revision&&Interlocked.CompareExchange(ref broadRevision,0,0)==broad&&!StopRequested();
+                        }
+                        if(!keep){
+                            valid=false;proof.Reset();Release(api,ref context,ref target);
+                            PublishRecovery("device-check");lastSafe=-10000;nextProbe=now;
+                            status="裝置移除・正在確認指定鍵盤";
+                        }
+                    }
                     int currentTopology=Interlocked.CompareExchange(ref topologyRevision,0,0);
                     if(currentTopology!=topology){
-                        topology=currentTopology;refresh=true;
+                        topology=currentTopology;refresh=true;obsolete=pending!=null;
                         // Never use an in-flight pre-change result to arm a new context.
                         if(context==IntPtr.Zero){valid=false;lastSafe=-10000;obsolete=pending!=null;}
                     }
@@ -372,7 +407,7 @@ namespace KeySwitch23
                                     Release(api,ref context,ref target);proof.Reset();
                                 }
                                 if(recoveryPending)PublishRecovery(valid||externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
-                                nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
+                                nextProbe=valid?ConnectionNoticeTracker.NextProbeAt(started,watch.ElapsedMilliseconds,700):watch.ElapsedMilliseconds+1000;
                             }
                         }
                         if(pending.IsFaulted){var ignored=pending.Exception;}
@@ -410,7 +445,7 @@ namespace KeySwitch23
                             continue;
                         }
                         if(!ValidSnapshot(confirmation.Result)||!LiveBluetooth()||StopRequested()||
-                           (Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology)){
+                           (Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology||Interlocked.CompareExchange(ref broadRevision,0,0)!=broad)){
                             Release(api,ref context,ref target);
                             if(StopRequested())break;
                             valid=false;lastSafe=-10000;nextProbe=watch.ElapsedMilliseconds+180;
@@ -429,7 +464,7 @@ namespace KeySwitch23
                             if(cleared!=0)throw new InvalidOperationException(
                                 String.Format("屏蔽驗證失敗：ALL=0x{0:X4}，清除=0x{1:X4}。",first,cleared));
                             if(StopRequested())break;
-                            if(Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology||!LiveBluetooth()||!StillTarget(api,context,target)){
+                            if(Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology||Interlocked.CompareExchange(ref broadRevision,0,0)!=broad||!LiveBluetooth()||!StillTarget(api,context,target)){
                                 Release(api,ref context,ref target);valid=false;lastSafe=-10000;nextProbe=now;continue;
                             }
                             api.SetFilter(context,only,0x007f);
@@ -443,7 +478,7 @@ namespace KeySwitch23
                                 throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
                         }
                         if(Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision)continue;
-                        if(Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology){Release(api,ref context,ref target);valid=false;lastSafe=-10000;nextProbe=now;continue;}
+                        if(Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology||Interlocked.CompareExchange(ref broadRevision,0,0)!=broad){Release(api,ref context,ref target);valid=false;lastSafe=-10000;nextProbe=now;continue;}
                         proof.Reset();
                         nextMaskCheck=watch.ElapsedMilliseconds+500;
                         blocked=proof.ObserveMask(accepted)=="confirmed";
@@ -456,7 +491,7 @@ namespace KeySwitch23
                             status="自動確認中・已辨識指定鍵盤，尚無屏蔽證據；不需按鍵";
                         }
                     }
-                    if(blocked&&valid&&ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100)){
+                    if(blocked&&valid&&Interlocked.CompareExchange(ref deviceRevision,0,0)==revision&&Interlocked.CompareExchange(ref broadRevision,0,0)==broad&&ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100)){
                         PublishProtection(watch.ElapsedMilliseconds);
                     }
                     if(context!=IntPtr.Zero){
@@ -467,7 +502,7 @@ namespace KeySwitch23
                             if(AutomaticProof.Safe(valid,ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100),
                                LiveBluetooth(),StillTarget(api,context,target),StopRequested(),
                                Interlocked.CompareExchange(ref deviceRevision,0,0)==revision&&
-                               Interlocked.CompareExchange(ref topologyRevision,0,0)==topology)){
+                               Interlocked.CompareExchange(ref topologyRevision,0,0)==topology&&Interlocked.CompareExchange(ref broadRevision,0,0)==broad)){
                                 ushort readback=api.GetFilter(context,target);
                                 for(int other=1;other<=10;other++)if(other!=target&&api.GetFilter(context,other)!=0)
                                     throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
@@ -493,7 +528,7 @@ namespace KeySwitch23
                         if(d>=1&&d<=20){
                             int n=api.Receive(context,d,stroke,1);
                             if(n>0){
-                                bool changed=Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology;
+                                bool changed=Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology||Interlocked.CompareExchange(ref broadRevision,0,0)!=broad;
                                 bool verified=(d==target&&StillTarget(api,context,d));
                                 if(!AutomaticProof.Safe(valid,ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100),LiveBluetooth(),verified,StopRequested(),!changed)){
                                     // Forward everything not positively identified as the chosen keyboard.
@@ -517,7 +552,7 @@ namespace KeySwitch23
                             }
                         }
                     }else{
-                        if(!valid && pending==null)status="等候指定外接鍵盤・內建鍵盤未屏蔽";
+                        if(!valid && pending==null && !status.Contains("等待重試") && !status.Contains("等待安全重試"))status="等候指定外接鍵盤・內建鍵盤未屏蔽";
                         Thread.Sleep(40);
                     }
                 }
@@ -545,6 +580,7 @@ namespace KeySwitch23
                     if(reason=="auto-error"&&!published)notifications.Publish(SessionEndMessage(++noticeSerial,reason,terminalError));
                     else if(!published&&(reason=="pause"||reason=="power"))notifications.Publish(SessionEndMessage(++noticeSerial,reason,""));
                 }
+                if(exactWatch!=null)exactWatch.Dispose();
                 if(stroke!=IntPtr.Zero)Marshal.FreeHGlobal(stroke);
                 UnsubscribePower();blocked=false;awaitingProof=false;running=false;
             }

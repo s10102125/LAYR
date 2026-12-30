@@ -228,6 +228,12 @@ if(![KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,
 Write-Host 'Brightness readback, safe range, command-only fallback and result packing verified (no physical display writes).'
 
 Write-Host 'Shortcut rule validation passed (including BrowserHome; no global hotkeys registered).'
+[xml]$nativeXml=[KeySwitch21.SystemNotice]::BuildXml('LAYR <test>','Brightness & status','恢復內建鍵盤')
+if($nativeXml.toast.visual.binding.template -ne 'ToastGeneric' -or $nativeXml.toast.visual.binding.text[0] -ne 'LAYR <test>' -or $nativeXml.toast.actions.action.arguments -ne 'secondary' -or ![KeySwitch21.SystemNotice]::SecondarySelected('secondary') -or [KeySwitch21.SystemNotice]::SecondarySelected('other')){throw 'Native toast XML or activation gate regression'}
+if([KeySwitch21.SystemNotice]::AppId -ne 'LAYR.KeyboardManager'){throw 'Native notice AUMID mismatch'}
+$binding=[KeySwitch21.SystemNotice]::CheckBinding()
+if($binding){Write-Host "Native WinRT toast binding unavailable on this runner (system tray fallback): $binding"}else{Write-Host 'Native WinRT toast XML and activation event binding passed (not displayed).'}
+Write-Host 'Native Windows toast tests completed.'
 # Test dedicated Insert routing without installing a hook or invoking screenshot capture.
 if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$true,$true) -ne 1 -or
    [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,0,$true,$true) -ne 2){throw 'Insert screenshot routing regression'}
@@ -273,6 +279,15 @@ if(![KeySwitch22.DeviceProbe]::SelectedInstance('hid\vid_1111&pid_2222\a',$selec
 $retry=[KeySwitch23.HpInputFilter]::RecoveryMessage(1,'check-retry',$true)
 if($retry.IsFailure -or !$retry.Title -or !$retry.Detail){throw 'Retry recovery notice regression'}
 Write-Host 'Generic topology versus hard removal safety classification and exact selected-device filtering passed.'
+if([KeySwitch22.SelectedDeviceWatch]::FilterSize -ne 416 -or ![KeySwitch22.SelectedDeviceWatch]::InstanceAction(9) -or ![KeySwitch22.SelectedDeviceWatch]::InstanceAction(8) -or [KeySwitch22.SelectedDeviceWatch]::InstanceAction(1) -or [KeySwitch22.SelectedDeviceWatch]::ValidInstanceLength(('A'*200))){throw 'Exact PnP registration contract regression'}
+foreach($bits in 0..15){
+    $watch=($bits -band 1) -ne 0;$internalLive=($bits -band 2) -ne 0;$externalLive=($bits -band 4) -ne 0;$btLive=($bits -band 8) -ne 0
+    if([KeySwitch23.ConnectionNoticeTracker]::MayRefreshBroadRemoval($watch,$internalLive,$externalLive,$btLive) -ne ($bits -eq 15)){throw 'Unrelated-removal gate accepted incomplete proof'}
+}
+if(![KeySwitch22.DeviceProbe]::StartedHealthy(8,0) -or [KeySwitch22.DeviceProbe]::StartedHealthy(0,0) -or [KeySwitch22.DeviceProbe]::StartedHealthy(0x408,0) -or [KeySwitch22.DeviceProbe]::StartedHealthy(8,1)){throw 'Selected presence health flags regression'}
+if([KeySwitch23.ConnectionNoticeTracker]::NextProbeAt(1000,1200,700) -ne 1700 -or [KeySwitch23.ConnectionNoticeTracker]::NextProbeAt(1000,2200,700) -ne 2200){throw 'Probe cadence must use start time, not completion time'}
+Write-Host 'Selected-instance PnP filter layout, 16-way broad-removal gate and bounded from-start refresh cadence passed.'
+
 
 
 if([KeySwitch21.HotkeyWindow]::SnippingHookAction(45,0,0,$true,$true) -ne 3 -or
@@ -764,6 +779,8 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if(!$quickFn.FunctionRowsEnabled -or !$quickFn.FunctionRows[0].MediaFirst -or $quickFn.FunctionRows[0].Key -ne 112 -or $quickFn.FunctionRows[0].AppName -ne 'Spotify' -or $quickStart.FunctionRows.Count){throw 'Quick Fn media-first/app plan regression'}
       $quickReedit=New-QuickPlan $quickFn 'Fn' 181 0 112 'Mute' ''
       if(!$quickReedit.Replace -or $quickReedit.FunctionRows.Count -ne 1 -or $quickReedit.FunctionRows[0].Action -ne 'Mute' -or $quickFn.FunctionRows[0].Action -ne 'LaunchApp'){throw 'Quick Fn edit needed recalibration or mutated original'}
+      $browserPlan=New-QuickPlan $quickStart 'Shortcut' 172 0 0 'BrightnessDown' ''
+      if($browserPlan.ShortcutRules.Count -ne 3 -or $browserPlan.ShortcutRules[-1].Key -ne 172 -or $browserPlan.ShortcutRules[-1].Action -ne 'BrightnessDown'){throw 'Quick BrowserHome brightness rule rejected'}
       $quickReplace=New-QuickPlan $quickStart 'Shortcut' 45 0 0 'Snip' ''
       if(!$quickReplace.Replace -or $quickReplace.ShortcutRules.Count -ne 2 -or $quickReplace.ShortcutRules[0].Modifiers -ne 8){throw 'Quick normal replacement lost companion screenshot rule'}
       foreach($case in @('badKey','sameFn','conflict','badApp')){
