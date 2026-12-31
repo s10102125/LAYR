@@ -464,7 +464,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.19 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.20 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,574)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -536,7 +536,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.19 Beta' 500 29 126 26
+$ver=Label '4.1.20 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -864,14 +864,18 @@ function Get-GlassOptions($data){
   $default=[KeySwitch21.GlassOptions]::Default
   if($data -isnot [pscustomobject]){return $default}
   $values=@()
-  foreach($name in @('Refraction','Dispersion','Blur','Band','BorderWidth','BorderOpacity','Shape','TrackHeight','PanelHeight','CornerRadius','SliderStyle','IconStyle','HideSeconds')){
+  foreach($name in @('Refraction','Dispersion','Blur','Band','BorderWidth','BorderOpacity','Shape','TrackHeight','PanelHeight','CornerRadius','SliderStyle','IconStyle','HideTenths')){
     $v=$data.$name
+    if($name -eq 'HideTenths' -and $null -eq $v -and ($data.HideSeconds -is [int] -or $data.HideSeconds -is [long]) -and $data.HideSeconds -ge 2 -and $data.HideSeconds -le 10){
+      # Shorten the former 5-second default; preserve other deliberate values.
+      $v=if($data.HideSeconds -eq 5){$default.HideTenths}else{[int]$data.HideSeconds*10}
+    }
     if(($v -is [int] -or $v -is [long]) -and $v -ge -10000 -and $v -le 10000){$values+=[int]$v}else{$values+=[int]$default.$name}
   }
   return [KeySwitch21.GlassOptions]::new(($data.Mode -ceq 'Optical'),$values[0],$values[1],$values[2],$values[3],$values[4],$values[5],$values[6],$values[7],$values[8],$values[9],$values[10],$values[11],$values[12])
 }
 function Glass-SettingsRecord($o){
-  [pscustomobject]@{Mode=$(if($o.Optical){'Optical'}else{'Acrylic'});Refraction=$o.Refraction;Dispersion=$o.Dispersion;Blur=$o.Blur;Band=$o.Band;BorderWidth=$o.BorderWidth;BorderOpacity=$o.BorderOpacity;Shape=$o.Shape;TrackHeight=$o.TrackHeight;PanelHeight=$o.PanelHeight;CornerRadius=$o.CornerRadius;SliderStyle=$o.SliderStyle;IconStyle=$o.IconStyle;HideSeconds=$o.HideSeconds}
+  [pscustomobject]@{Mode=$(if($o.Optical){'Optical'}else{'Acrylic'});Refraction=$o.Refraction;Dispersion=$o.Dispersion;Blur=$o.Blur;Band=$o.Band;BorderWidth=$o.BorderWidth;BorderOpacity=$o.BorderOpacity;Shape=$o.Shape;TrackHeight=$o.TrackHeight;PanelHeight=$o.PanelHeight;CornerRadius=$o.CornerRadius;SliderStyle=$o.SliderStyle;IconStyle=$o.IconStyle;HideTenths=$o.HideTenths}
 }
 $script:shortcutActions=[ordered]@{'全螢幕截圖（剪貼簿）'='Clipboard';'全螢幕截圖（儲存 PNG）'='Save';'開啟螢幕剪取'='Snip';'音量增加'='VolumeUp';'音量減少'='VolumeDown';'靜音／取消靜音'='Mute';'播放／暫停'='PlayPause';'上一首'='Previous';'下一首'='Next';'計算機'='Calculator';'檔案總管'='Explorer';'Windows 設定'='Settings';'鎖定電腦'='Lock';'亮度增加（自動）'='BrightnessUp';'亮度降低（自動）'='BrightnessDown';'外接螢幕亮度增加（游標所在）'='BrightnessExternalUp';'外接螢幕亮度降低（游標所在）'='BrightnessExternalDown'}
 if($script:cfg.Language -eq 'en-US'){
@@ -1489,21 +1493,21 @@ namespace KeySwitch21 {
   // mode is the default; screen sampling requires an explicit local choice.
   public sealed class GlassOptions {
     public readonly bool Optical;
-    public readonly int Refraction,Dispersion,Blur,Band,BorderWidth,BorderOpacity,Shape,TrackHeight,PanelHeight,CornerRadius,SliderStyle,IconStyle,HideSeconds;
+    public readonly int Refraction,Dispersion,Blur,Band,BorderWidth,BorderOpacity,Shape,TrackHeight,PanelHeight,CornerRadius,SliderStyle,IconStyle,HideTenths;
     public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape):this(optical,refraction,dispersion,blur,band,borderWidth,borderOpacity,shape,10){}
     public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape,int trackHeight):this(optical,refraction,dispersion,blur,band,borderWidth,borderOpacity,shape,trackHeight,74){}
-    public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape,int trackHeight,int panelHeight):this(optical,refraction,dispersion,blur,band,borderWidth,borderOpacity,shape,trackHeight,panelHeight,30,0,0,5){}
+    public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape,int trackHeight,int panelHeight):this(optical,refraction,dispersion,blur,band,borderWidth,borderOpacity,shape,trackHeight,panelHeight,30,0,0,12){}
     public GlassOptions(bool optical,int refraction,int dispersion,int blur,int band,int borderWidth,int borderOpacity,int shape,int trackHeight,int panelHeight,int cornerRadius,int sliderStyle,int iconStyle,int hideSeconds){
       Optical=optical;Refraction=Clamp(refraction,0,40);Dispersion=Clamp(dispersion,0,12);
       Blur=Clamp(blur,0,8);Band=Clamp(band,4,36);BorderWidth=Clamp(borderWidth,0,30);
-      BorderOpacity=Clamp(borderOpacity,0,100);Shape=Clamp(shape,100,350);TrackHeight=Clamp(trackHeight,4,18);PanelHeight=Clamp(panelHeight,48,100);CornerRadius=Clamp(cornerRadius,4,50);SliderStyle=Clamp(sliderStyle,0,2);IconStyle=Clamp(iconStyle,0,2);HideSeconds=Clamp(hideSeconds,2,10);
+      BorderOpacity=Clamp(borderOpacity,0,100);Shape=Clamp(shape,100,350);TrackHeight=Clamp(trackHeight,1,18);PanelHeight=Clamp(panelHeight,34,100);CornerRadius=Clamp(cornerRadius,0,50);SliderStyle=Clamp(sliderStyle,0,2);IconStyle=Clamp(iconStyle,0,2);HideTenths=Clamp(hideSeconds,3,100);
     }
     static int Clamp(int v,int lo,int hi){return Math.Max(lo,Math.Min(hi,v));}
     public static GlassOptions Default{get{return new GlassOptions(false,34,2,0,18,9,78,180);}}
-    public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape&&TrackHeight==o.TrackHeight&&PanelHeight==o.PanelHeight&&CornerRadius==o.CornerRadius&&SliderStyle==o.SliderStyle&&IconStyle==o.IconStyle&&HideSeconds==o.HideSeconds;}
+    public bool Same(GlassOptions o){return o!=null&&Optical==o.Optical&&Refraction==o.Refraction&&Dispersion==o.Dispersion&&Blur==o.Blur&&Band==o.Band&&BorderWidth==o.BorderWidth&&BorderOpacity==o.BorderOpacity&&Shape==o.Shape&&TrackHeight==o.TrackHeight&&PanelHeight==o.PanelHeight&&CornerRadius==o.CornerRadius&&SliderStyle==o.SliderStyle&&IconStyle==o.IconStyle&&HideTenths==o.HideTenths;}
     public GlassOptions WithAppearance(int panel,int track,int corner,int slider,int icon,int seconds){return new GlassOptions(Optical,Refraction,Dispersion,Blur,Band,BorderWidth,BorderOpacity,Shape,track,panel,corner,slider,icon,seconds);}
-    public GlassOptions WithTrackHeight(int height){return WithAppearance(PanelHeight,height,CornerRadius,SliderStyle,IconStyle,HideSeconds);}
-    public GlassOptions WithPanelHeight(int height){return WithAppearance(height,TrackHeight,CornerRadius,SliderStyle,IconStyle,HideSeconds);}
+    public GlassOptions WithTrackHeight(int height){return WithAppearance(PanelHeight,height,CornerRadius,SliderStyle,IconStyle,HideTenths);}
+    public GlassOptions WithPanelHeight(int height){return WithAppearance(height,TrackHeight,CornerRadius,SliderStyle,IconStyle,HideTenths);}
   }
   public static class GlassPixelGeometry {
     [StructLayout(LayoutKind.Sequential)] struct NativeRect {public int Left,Top,Right,Bottom;}
@@ -1550,15 +1554,57 @@ namespace KeySwitch21 {
         return monitor!=IntPtr.Zero&&GetMonitorInfo(monitor,ref info)?Rect(info.Work):Rectangle.Empty;
       }catch{return Rectangle.Empty;}finally{if(previous!=IntPtr.Zero)Restore(previous);}
     }
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
+    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc,int x,int y);
+    // Read just nine colors in the future icon area, once before showing.
+    // No screenshot/image allocation, persistence, uploads or polling.
+    internal static Color? SampleIconBackdrop(IntPtr hwnd,RectangleF icon){
+      Rectangle region,work;
+      if(!TryGet(hwnd,out region,out work)||!work.Contains(region))return null;
+      IntPtr previous=IntPtr.Zero,dc=IntPtr.Zero;
+      try{
+        previous=EnterPhysical();if(previous==IntPtr.Zero)return null;
+        dc=GetDC(IntPtr.Zero);if(dc==IntPtr.Zero)return null;
+        int red=0,green=0,blue=0,count=0;
+        for(int y=0;y<3;y++)for(int x=0;x<3;x++){
+          int px=region.Left+(int)((icon.Left+icon.Width*(x+0.5F)/3F)*region.Width);
+          int py=region.Top+(int)((icon.Top+icon.Height*(y+0.5F)/3F)*region.Height);
+          if(!region.Contains(px,py))continue;
+          uint c=GetPixel(dc,px,py);if(c==0xffffffff)continue;
+          red+=(int)(c&255);green+=(int)((c>>8)&255);blue+=(int)((c>>16)&255);count++;
+        }
+        return count<5?(Color?)null:Color.FromArgb(red/count,green/count,blue/count);
+      }catch{return null;}
+      finally{if(dc!=IntPtr.Zero)ReleaseDC(IntPtr.Zero,dc);if(previous!=IntPtr.Zero)Restore(previous);}
+    }
     public static Size CapsulePixels(uint dpi){return CapsulePixels(dpi,74);}
     public static Size CapsulePixels(uint dpi,int height){
       double scale=Math.Max(96,Math.Min(480,(double)dpi))/96.0;
-      return new Size((int)Math.Round(360*scale),(int)Math.Round(Math.Max(48,Math.Min(100,height))*scale));
+      return new Size((int)Math.Round(360*scale),(int)Math.Round(Math.Max(34,Math.Min(100,height))*scale));
     }
     public static Point OverlayLocation(Rectangle area,Size size){
       // Extra clearance over modern floating taskbars/docks.
       int gap=Math.Min(80,Math.Max(0,area.Height-size.Height));
       return new Point(Math.Max(area.Left,area.Left+(area.Width-size.Width)/2),Math.Max(area.Top,area.Bottom-size.Height-gap));
+    }
+  }
+  // User-supplied sun artwork, embedded as original alpha masks so the
+  // installer never depends on external image paths. Pre-scaled to 128px.
+  public static class BrightnessGlyph {
+    static readonly Lazy<Bitmap> outline=new Lazy<Bitmap>(delegate{return Decode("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");});
+    static readonly Lazy<Bitmap> solid=new Lazy<Bitmap>(delegate{return Decode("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");});
+    static Bitmap Decode(string encoded){using(var stream=new MemoryStream(Convert.FromBase64String(encoded)))using(var src=new Bitmap(stream))return new Bitmap(src);}
+    public static void Draw(Graphics g,int style,RectangleF rect,Color ink){
+      if(style==2)return;
+      Bitmap mask=style==1?solid.Value:outline.Value;
+      using(var attrs=new ImageAttributes()){
+        var matrix=new ColorMatrix(new float[][]{
+          new float[]{0,0,0,0,0},new float[]{0,0,0,0,0},new float[]{0,0,0,0,0},
+          new float[]{0,0,0,1,0},new float[]{ink.R/255F,ink.G/255F,ink.B/255F,0,1}});
+        attrs.SetColorMatrix(matrix);
+        g.DrawImage(mask,Rectangle.Round(rect),0,0,mask.Width,mask.Height,GraphicsUnit.Pixel,attrs);
+      }
     }
   }
   public static class LiquidGlassMaterial {
@@ -1577,6 +1623,14 @@ namespace KeySwitch21 {
     // No extra screen capture, and no full-body tint to hide the glass.
     static double LinearChannel(byte v){
       double c=v/255.0;return c<=0.04045?c/12.92:Math.Pow((c+0.055)/1.055,2.4);
+    }
+    public static Color ContrastInkColor(Color c){
+      double luminance=0.2126*LinearChannel(c.R)+0.7152*LinearChannel(c.G)+0.0722*LinearChannel(c.B);
+      return luminance>=0.179129?Color.Black:Color.White;
+    }
+    public static Color CompositeInk(Color background,Color tint){
+      float a=tint.A/255F;
+      return ContrastInkColor(Color.FromArgb((int)(background.R*(1-a)+tint.R*a),(int)(background.G*(1-a)+tint.G*a),(int)(background.B*(1-a)+tint.B*a)));
     }
     public static Color ContrastInk(Bitmap texture,RectangleF normalizedArea){
       if(texture==null||texture.Width<1||texture.Height<1)return Color.White;
@@ -1710,7 +1764,7 @@ namespace KeySwitch21 {
     public bool SliderAvailable {get{return sliderRequest!=null&&!preview&&!syntheticPreview&&percent>=0;}}
     public bool SliderDragging {get{return sliderDragging;}}
     public bool SliderPending {get{return sliderPending;}}
-    public static int HoldDuration(int seconds){return Math.Max(2,Math.Min(10,seconds))*1000;}
+    public static int HoldDuration(int seconds){return Math.Max(3,Math.Min(100,seconds))*100;}
     public static bool ShouldKeepVisible(bool previewMode,bool dragging,bool hovering,bool pending,long pendingAge){
       return previewMode||dragging||hovering||(pending&&pendingAge<12000);
     }
@@ -1722,7 +1776,7 @@ namespace KeySwitch21 {
       if(size.Width<=0||size.Height<=0)return false;
       float h=DesignHeight(size),x=point.X*360F/size.Width,y=point.Y*360F/size.Width;
       if(x<1.5F||x>358.5F||y<1.5F||y>h-1.5F)return false;
-      float r=Math.Min(Math.Max(4,Math.Min(50,cornerRadius)),(h-3)/2);
+      float r=Math.Min(Math.Max(0,Math.Min(50,cornerRadius)),(h-3)/2);
       float ox=Math.Max(0,Math.Max(1.5F+r-x,x-(358.5F-r)));
       float oy=Math.Max(0,Math.Max(1.5F+r-y,y-(h-1.5F-r)));
       return ox*ox+oy*oy<=r*r;
@@ -1828,6 +1882,8 @@ namespace KeySwitch21 {
     NativeGlassSurface glassSurface;
     GlassOptions options=GlassOptions.Default;
     Bitmap opticalTexture;
+    Color? iconBackdrop;
+    Rectangle iconBackdropBounds;
     Rectangle opticalBounds;
     bool opticalLight,preview,pendingReadback,pixelGlass;
     byte lastPixelAlpha=255;
@@ -2176,10 +2232,10 @@ namespace KeySwitch21 {
       bool hoverChanged=hover!=sliderHover;sliderHover=hover;
       // Never pin on click. Keep the control while the pointer is over it,
       // during capture, or during a bounded readback; restart on mouse leave.
-      presentedAt=HoldStartAt(presentedAt,now,preview,sliderDragging||(sliderReleaseQueued&&!sliderPending),inside,sliderPending,now-sliderSentAt);
+      presentedAt=HoldStartAt(presentedAt,now,preview,sliderDragging||(sliderReleaseQueued&&!sliderPending),inside,sliderPending&&sliderReleaseQueued,now-sliderSentAt);
       long age=now-presentedAt;
-      int holdMs=HoldDuration(options.HideSeconds);
-      if(IdleAnimationFinished(age,options.HideSeconds)){Dismiss();return;}
+      int holdMs=HoldDuration(options.HideTenths);
+      if(IdleAnimationFinished(age,options.HideTenths)){Dismiss();return;}
       if(opticalTexture!=null&&!syntheticPreview&&now-lastGeometryCheck>=150){
         lastGeometryCheck=now;RejectMisalignedTexture();
         if(opticalTexture==null){RefreshSlider();UpdateMaterialStatus();Invalidate();}
@@ -2286,22 +2342,16 @@ namespace KeySwitch21 {
           using(var pen=new Pen(sheen,1.0F)){pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;g.DrawLine(pen,30,3.5F,239,3.5F);}
         }
       }
-      // Restrained custom sun: no decorative disk, ring, or button frame.
-      // The second style uses a solid centre, and the third hides the glyph.
       bool showIcon=options.IconStyle!=2;
       if(showIcon){
         var iconRect=new RectangleF(18,headerY-11,22,22);
-        Color glyphInk=OverlayInk(texture,iconRect,h);
-        using(var pen=new Pen(glyphInk,1.55F)){
-          pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
-          if(options.IconStyle==1){using(var core=new SolidBrush(glyphInk))g.FillEllipse(core,24.5F,headerY-4.5F,9F,9F);}
-          else g.DrawEllipse(pen,24.3F,headerY-4.7F,9.4F,9.4F);
-          for(int i=0;i<8;i++){
-            double a=i*Math.PI/4;float x=(float)Math.Cos(a),y=(float)Math.Sin(a);
-            float outer=i%2==0?10.1F:8.8F;
-            g.DrawLine(pen,29+x*7F,headerY+y*7F,29+x*outer,headerY+y*outer);
-          }
+        Color glyphInk=highContrast?SystemColors.WindowText:optical?OverlayInk(texture,iconRect,h):light?Color.Black:Color.White;
+        if(clear&&translucent&&!optical&&iconBackdrop.HasValue){
+          float f=Math.Max(0,Math.Min(1,headerY/h));
+          Color tint=Color.FromArgb((int)(top.A+(bottom.A-top.A)*f),(int)(top.R+(bottom.R-top.R)*f),(int)(top.G+(bottom.G-top.G)*f),(int)(top.B+(bottom.B-top.B)*f));
+          glyphInk=LiquidGlassMaterial.CompositeInk(iconBackdrop.Value,tint);
         }
+        BrightnessGlyph.Draw(g,options.IconStyle,iconRect,glyphInk);
       }
       using(var titleFormat=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center})
       using(var rightFormat=new StringFormat{Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center}){
@@ -2309,7 +2359,9 @@ namespace KeySwitch21 {
           using(var ink=new SolidBrush(OverlayInk(texture,rect,h)))g.DrawString(text,font,ink,rect,format);
         };
         if(percent<0){
-          if(pendingReadback){
+          if(pendingReadback&&compact){
+            drawText("亮度調整中 · 等待確認",labelFont,new RectangleF(showIcon?50:24,h/2-13,280,26),titleFormat);
+          }else if(pendingReadback){
             drawText("已送出亮度調整",labelFont,new RectangleF(showIcon?50:24,h/2-20,280,20),titleFormat);
             drawText("等待螢幕回報，尚未確認",labelFont,new RectangleF(showIcon?50:24,h/2,280,20),titleFormat);
           }else drawText(limited?"已達亮度界限":"亮度已調整",labelFont,new RectangleF(showIcon?50:24,h/2-15,280,30),titleFormat);
@@ -2342,7 +2394,7 @@ namespace KeySwitch21 {
                 using(var progressShape=Round(progress,thickness/2))
                 using(var solid=new SolidBrush(fill))g.FillPath(solid,progressShape);
               }
-              if(!highContrast&&width>thickness+3){
+              if(!highContrast&&thickness>=3&&width>thickness+3){
                 using(var line=new Pen(Color.FromArgb(darkInk?85:185,Color.White),0.65F)){
                   line.StartCap=line.EndCap=System.Drawing.Drawing2D.LineCap.Round;
                   g.DrawLine(line,bar.Left+thickness/2,bar.Top+1,bar.Left+width-thickness/2,bar.Top+1);
@@ -2424,8 +2476,8 @@ namespace KeySwitch21 {
     public void Present(int readback,bool atLimit,Rectangle area){PresentCore(readback,atLimit,area,false,false);}
     public void PresentUnconfirmed(Rectangle area){PresentCore(-1,false,area,false,true);}
     public void Preview(Rectangle area){PresentCore(65,false,area,true,false);}
-    public void PreviewPanelHeight(int height){PreviewAppearance(height,options.TrackHeight,options.CornerRadius,options.SliderStyle,options.IconStyle,options.HideSeconds);}
-    public void PreviewTrackHeight(int height){PreviewAppearance(options.PanelHeight,height,options.CornerRadius,options.SliderStyle,options.IconStyle,options.HideSeconds);}
+    public void PreviewPanelHeight(int height){PreviewAppearance(height,options.TrackHeight,options.CornerRadius,options.SliderStyle,options.IconStyle,options.HideTenths);}
+    public void PreviewTrackHeight(int height){PreviewAppearance(options.PanelHeight,height,options.CornerRadius,options.SliderStyle,options.IconStyle,options.HideTenths);}
     public void PreviewAppearance(int panel,int track,int radius,int style,int icon,int seconds){
       if(!preview||(!Visible&&opticalTask==null))return;
       GlassOptions next=options.WithAppearance(panel,track,radius,style,icon,seconds);
@@ -2435,7 +2487,7 @@ namespace KeySwitch21 {
       bool demo=syntheticPreview;
       bool optical=opticalTexture!=null||opticalTask!=null;
       if(demo){options=next;DemoOptics(lastLayoutArea);return;}
-      ResetOptics();DisablePixelGlass();if(nativeBackdrop)DisableBackdrop();
+      ResetOptics();iconBackdrop=null;DisablePixelGlass();if(nativeBackdrop)DisableBackdrop();
       options=next;PrepareBounds(lastLayoutArea);
       if(optical||options.Optical)opticalReason="geometry-changed";
       ShowPrepared();
@@ -2471,9 +2523,22 @@ namespace KeySwitch21 {
         timer.Start();return;
       }
       if(allowed)opticalReason="already-visible";
+      if(!wasVisible){
+        iconBackdrop=null;
+        if(!options.Optical&&transparency&&!highContrast&&options.IconStyle!=2){
+          Rectangle bounds,work;
+          if(GlassPixelGeometry.TryGet(Handle,out bounds,out work)){
+            float h=DesignHeight(bounds.Size);
+            iconBackdrop=GlassPixelGeometry.SampleIconBackdrop(Handle,new RectangleF(18F/360F,(HeaderY(h)-11)/h,22F/360F,22F/h));
+            iconBackdropBounds=bounds;
+          }
+        }
+      }else if(iconBackdrop.HasValue){
+        Rectangle bounds,work;if(!GlassPixelGeometry.TryGet(Handle,out bounds,out work)||bounds!=iconBackdropBounds)iconBackdrop=null;
+      }
       ShowPrepared();
     }
-    public void Dismiss(){SetAdjustmentHandler(null);if(timer!=null)timer.Stop();if(MaterialMode=="sampling"){MaterialMode="not-previewed";MaterialReason="cancelled";}Hide();DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
+    public void Dismiss(){SetAdjustmentHandler(null);if(timer!=null)timer.Stop();if(MaterialMode=="sampling"){MaterialMode="not-previewed";MaterialReason="cancelled";}Hide();iconBackdrop=null;DisablePixelGlass();ResetOptics();ReleaseGlassSurface();}
     protected override void Dispose(bool disposing){
       if(disposing){DisablePixelGlass();ResetOptics();timer.Dispose();ReleaseGlassSurface();labelFont.Dispose();valueFont.Dispose();if(glassRegion!=null){Region=null;glassRegion.Dispose();glassRegion=null;}}
       base.Dispose(disposing);
@@ -5211,7 +5276,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.19 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.20 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -5258,7 +5323,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.19 Beta'
+    'LAYR 4.1.20 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -5337,7 +5402,7 @@ $sExport.Add_Click({
   finally{$dialog.Dispose()}
 })
 function Get-GlassDialogOptions($mode,$sliders){
-  return [KeySwitch21.GlassOptions]::new(($mode.SelectedIndex -eq 1),$sliders.Refraction.Value,$sliders.Dispersion.Value,$sliders.Blur.Value,$sliders.Band.Value,$sliders.BorderWidth.Value,$sliders.BorderOpacity.Value,$sliders.Shape.Value,$sliders.TrackHeight.Value,$sliders.PanelHeight.Value,$sliders.CornerRadius.Value,$sliders.SliderStyle.SelectedIndex,$sliders.IconStyle.SelectedIndex,$sliders.HideSeconds.Value)
+  return [KeySwitch21.GlassOptions]::new(($mode.SelectedIndex -eq 1),$sliders.Refraction.Value,$sliders.Dispersion.Value,$sliders.Blur.Value,$sliders.Band.Value,$sliders.BorderWidth.Value,$sliders.BorderOpacity.Value,$sliders.Shape.Value,$sliders.TrackHeight.Value,$sliders.PanelHeight.Value,$sliders.CornerRadius.Value,$sliders.SliderStyle.SelectedIndex,$sliders.IconStyle.SelectedIndex,$sliders.HideTenths.Value)
 }
 function Get-GlassMaterialStatus{
   $mode=switch([KeySwitch21.HotkeyWindow]::BrightnessMaterialMode){
@@ -5351,7 +5416,7 @@ function Get-GlassMaterialStatus{
     default{L '尚未預覽' 'Not previewed'}
   }
   $reason=switch([KeySwitch21.HotkeyWindow]::BrightnessMaterialReason){
-    'native-selected'{L '清透模式，不擷取桌面' 'Clear mode, no screen sampling'}
+    'native-selected'{L '清透模式，僅圖示對比取色' 'Clear mode, icon contrast colors only'}
     'high-contrast'{L '高對比度已開啟' 'High contrast enabled'}
     'transparency-off'{L '系統透明效果已關閉' 'Windows transparency off'}
     'invalid-area'{L '顯示區域超出取樣限制' 'Area outside sampling limits'}
@@ -5371,7 +5436,7 @@ function Get-GlassMaterialStatus{
 }
 function Update-GlassAppearancePreview($controls){
   if(!$controls -or !$controls.PanelHeight -or !$controls.IconStyle){return}
-  [KeySwitch21.HotkeyWindow]::UpdateBrightnessPreviewAppearance($controls.PanelHeight.Value,$controls.TrackHeight.Value,$controls.CornerRadius.Value,$controls.SliderStyle.SelectedIndex,$controls.IconStyle.SelectedIndex,$controls.HideSeconds.Value)
+  [KeySwitch21.HotkeyWindow]::UpdateBrightnessPreviewAppearance($controls.PanelHeight.Value,$controls.TrackHeight.Value,$controls.CornerRadius.Value,$controls.SliderStyle.SelectedIndex,$controls.IconStyle.SelectedIndex,$controls.HideTenths.Value)
 }
 function New-GlassSettingsDialog{
   $dialog=New-Object Windows.Forms.Form
@@ -5389,17 +5454,17 @@ function New-GlassSettingsDialog{
   $sliderStyle=Studio-Combo $dialog 152 48 210 @((L '極簡流體 · 無凸起滑塊' 'Fluid · no thumb'),(L '細握把' 'Slim grip'),(L '玻璃膠囊滑塊' 'Glass capsule'))
   $sliderStyle.SelectedIndex=$initial.SliderStyle;$sliderStyle.AccessibleName=(L '滑桿樣式' 'Slider style');$sliders.SliderStyle=$sliderStyle
   $null=Studio-Label $dialog (L '亮度圖示' 'Brightness icon') 20 87 130 28
-  $iconStyle=Studio-Combo $dialog 152 84 210 @((L '極簡線條' 'Minimal outline'),(L '實心太陽' 'Solid sun'),(L '隱藏圖示' 'Hide icon'))
+  $iconStyle=Studio-Combo $dialog 152 84 210 @((L '空心太陽' 'Outline sun'),(L '實心太陽' 'Solid sun'),(L '隱藏圖示' 'Hide icon'))
   $iconStyle.SelectedIndex=$initial.IconStyle;$iconStyle.AccessibleName=(L '亮度圖示' 'Brightness icon');$sliders.IconStyle=$iconStyle
-  $mode=Studio-Combo $dialog 398 48 342 @((L '清透玻璃（不擷取桌面）' 'Clear glass (no screen capture)'),(L '液態玻璃（折射與色散）' 'Liquid glass (refraction / dispersion)'))
+  $mode=Studio-Combo $dialog 398 48 342 @((L '清透玻璃（無桌面截圖）' 'Clear glass (no screenshot)'),(L '液態玻璃（折射與色散）' 'Liquid glass (refraction / dispersion)'))
   $mode.SelectedIndex=if($initial.Optical){1}else{0}
-  $null=Studio-Label $dialog (L '折射只在預覽或浮窗出現前取樣小區域，不儲存、不上傳。' 'Optical mode samples a small area before showing. Never saved or uploaded.') 398 80 342 46
+  $null=Studio-Label $dialog (L '清透只取圖示區 9 點色彩；折射取樣小區域。均不儲存、不上傳。' 'Clear: 9 icon-area colors; optical: small-area sample. Never saved or uploaded.') 398 80 342 46
   # These parameters affect the actual physical control, not an imitation.
   $visualSpecs=@(
-    @('PanelHeight',(L '玻璃浮窗高度' 'Panel height'),48,100,1,'px'),
-    @('CornerRadius',(L '浮窗圓角' 'Corner radius'),4,50,1,'px'),
-    @('TrackHeight',(L '內部滑軌粗細' 'Track thickness'),4,18,1,'px'),
-    @('HideSeconds',(L '自動消失時間' 'Hide delay'),2,10,1,(L ' 秒' ' s'))
+    @('PanelHeight',(L '玻璃浮窗高度' 'Panel height'),34,100,1,'px'),
+    @('CornerRadius',(L '浮窗圓角' 'Corner radius'),0,50,1,'px'),
+    @('TrackHeight',(L '內部滑軌粗細' 'Track thickness'),1,18,1,'px'),
+    @('HideTenths',(L '自動消失時間' 'Hide delay'),3,100,10,(L ' 秒' ' s'))
   )
   $opticalSpecs=@(
     @('Refraction',(L '折射' 'Refraction'),0,40,1,'px'),
@@ -5417,7 +5482,7 @@ function New-GlassSettingsDialog{
     foreach($spec in $specs){
       $key=[string]$spec[0];$null=Studio-Label $dialog $spec[1] $x $y 128 29
       $slider=New-Object Windows.Forms.TrackBar;$slider.Minimum=[int]$spec[2];$slider.Maximum=[int]$spec[3]
-      $slider.Value=[int]$initial.$key;$slider.AutoSize=$false;$slider.TickStyle='None'
+      $slider.Value=[int]$initial.$key;$slider.AutoSize=$false;$slider.TickStyle='None';$slider.SmallChange=1;$slider.LargeChange=5
       $slider.Location=New-Object Drawing.Point(($x+128),$y);$slider.Size=New-Object Drawing.Size(165,28);$slider.AccessibleName=[string]$spec[1]
       $dialog.Controls.Add($slider);$sliders[$key]=$slider
       $value=Studio-Label $dialog (([double]$slider.Value/[int]$spec[4]).ToString('0.##')+[string]$spec[5]) ($x+294) $y 55 28
@@ -5427,7 +5492,7 @@ function New-GlassSettingsDialog{
       $y+=37
     }
   }
-  foreach($key in @('PanelHeight','CornerRadius','TrackHeight','HideSeconds')){
+  foreach($key in @('PanelHeight','CornerRadius','TrackHeight','HideTenths')){
     $sliders[$key].Tag.Controls=$sliders
     $sliders[$key].Add_ValueChanged({param($sender,$e);Update-GlassAppearancePreview $sender.Tag.Controls})
   }
@@ -5485,7 +5550,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.19'){
+    if($latest -gt [version]'4.1.20'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

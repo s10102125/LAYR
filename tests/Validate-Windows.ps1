@@ -273,7 +273,7 @@ foreach($width in @(360,450,540,720)){
 }
 # Verify layout reflow, click mapping and non-overlapping close at every panel size.
 foreach($dpi in @(96,120,144,192)){
-  foreach($height in @(48,63,64,74,100)){
+  foreach($height in @(34,48,63,64,74,100)){
     $size=[KeySwitch21.GlassPixelGeometry]::CapsulePixels($dpi,$height)
     $scale=$size.Width/360.0
     if($size.Height -ne [int][Math]::Round($height*$dpi/96.0)){throw 'Panel height not DPI-scaled'}
@@ -300,10 +300,10 @@ if(![KeySwitch21.BrightnessOverlay]::ShouldKeepVisible($true,$false,$false,$fals
 $last=[KeySwitch21.BrightnessOverlay]::HoldStartAt(1000,12000,$false,$false,$true,$false,0)
 $afterLeave=[KeySwitch21.BrightnessOverlay]::HoldStartAt($last,12001,$false,$false,$false,$false,0)
 if($last -ne 12000 -or $afterLeave -ne $last -or
-   [KeySwitch21.BrightnessOverlay]::IdleAnimationFinished(4999,5) -or
-   ![KeySwitch21.BrightnessOverlay]::IdleAnimationFinished(5180,5) -or
-   [KeySwitch21.BrightnessOverlay]::HoldDuration(0) -ne 2000 -or
-   [KeySwitch21.BrightnessOverlay]::HoldDuration(99) -ne 10000){throw 'Mouse leave countdown / hide duration regression'}
+   [KeySwitch21.BrightnessOverlay]::IdleAnimationFinished(1199,12) -or
+   ![KeySwitch21.BrightnessOverlay]::IdleAnimationFinished(1380,12) -or
+   [KeySwitch21.BrightnessOverlay]::HoldDuration(0) -ne 300 -or
+   [KeySwitch21.BrightnessOverlay]::HoldDuration(999) -ne 10000){throw 'Mouse leave countdown / hide duration regression'}
 $panel=[Drawing.Size]::new(360,74);$nearCorner=[Drawing.Point]::new(7,7)
 if(![KeySwitch21.BrightnessOverlay]::PointerInside($nearCorner,$panel,4) -or
     [KeySwitch21.BrightnessOverlay]::PointerInside($nearCorner,$panel,50) -or
@@ -961,14 +961,14 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $overlay.CompleteSliderReadback(50)
         if($script:sliderWrites -ne 3 -or $overlay.SliderDragging -or $overlay.SliderAvailable){throw 'Dismissed drag issued a queued write'}
         $overlay.Preview($area);$overlay.SetAdjustmentHandler($callback)
-        $overlay.PreviewTrackHeight(4);$thinTrack=$overlay.RenderPreview($false)
+        $overlay.PreviewTrackHeight(1);$thinTrack=$overlay.RenderPreview($false)
         $overlay.PreviewTrackHeight(18);$thickTrack=$overlay.RenderPreview($false)
         try{
           $x=[int]($thinTrack.Width*100/360);$y=[int]($thinTrack.Height*45/74)
           if($thinTrack.GetPixel($x,$y).ToArgb() -eq $thickTrack.GetPixel($x,$y).ToArgb()){throw 'Changing track thickness did not affect rendered slider'}
         }finally{$thinTrack.Dispose();$thickTrack.Dispose()}
         $overlay.PreviewTrackHeight(10)
-        foreach($height in @(48,74,100)){
+        foreach($height in @(34,48,74,100)){
           $overlay.PreviewPanelHeight($height)
           $sized=$overlay.RenderClearPreview()
           try{
@@ -981,17 +981,17 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
         $art=@{}
         try{
           foreach($style in 0..2){
-            $overlay.PreviewAppearance(74,10,30,$style,0,5)
+            $overlay.PreviewAppearance(74,10,30,$style,0,12)
             $art["style$style"]=$overlay.RenderClearPreview()
             if($env:LAYR_UI_PREVIEW_DIR){$art["style$style"].Save((Join-Path $env:LAYR_UI_PREVIEW_DIR "slider-style-$style.png"),[Drawing.Imaging.ImageFormat]::Png)}
           }
           foreach($icon in 0..2){
-            $overlay.PreviewAppearance(74,10,30,0,$icon,5)
+            $overlay.PreviewAppearance(74,10,30,0,$icon,12)
             $art["icon$icon"]=$overlay.RenderClearPreview()
             if($env:LAYR_UI_PREVIEW_DIR){$art["icon$icon"].Save((Join-Path $env:LAYR_UI_PREVIEW_DIR "icon-style-$icon.png"),[Drawing.Imaging.ImageFormat]::Png)}
           }
           foreach($radius in @(4,50)){
-            $overlay.PreviewAppearance(74,10,$radius,0,0,5)
+            $overlay.PreviewAppearance(74,10,$radius,0,0,12)
             $art["radius$radius"]=$overlay.RenderClearPreview()
             if($env:LAYR_UI_PREVIEW_DIR){$art["radius$radius"].Save((Join-Path $env:LAYR_UI_PREVIEW_DIR "corner-radius-$radius.png"),[Drawing.Imaging.ImageFormat]::Png)}
           }
@@ -1010,14 +1010,14 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
           }}
           if(!$styleDiff -or !$iconDiff){throw 'Selectable slider/icon styles rendered indistinguishably'}
         }finally{foreach($img in $art.Values){$img.Dispose()}}
-        $overlay.PreviewAppearance(74,10,30,0,0,5)
+        $overlay.PreviewAppearance(74,10,30,0,0,12)
         if($overlay.SliderAvailable){throw 'Preview incorrectly enabled hardware slider'}
         # Real timer handler (backdated test timestamp, no mouse movement).
         $overlay.Present(65,$false,$area)
         if([KeySwitch21.BrightnessOverlay]::PointerInside($overlay.PointToClient([Windows.Forms.Cursor]::Position),$overlay.ClientSize,30)){$overlay.Location=[Drawing.Point]::new(0,0)}
         if(![KeySwitch21.BrightnessOverlay]::PointerInside($overlay.PointToClient([Windows.Forms.Cursor]::Position),$overlay.ClientSize,30)){
           $motionClock=$t.GetField('motion',$flags).GetValue($overlay)
-          $t.GetField('presentedAt',$flags).SetValue($overlay,[long]($motionClock.ElapsedMilliseconds-6000))
+          $t.GetField('presentedAt',$flags).SetValue($overlay,[long]($motionClock.ElapsedMilliseconds-1600))
           $t.GetMethod('Advance',$flags).Invoke($overlay,@())
           if($overlay.Visible){throw 'Real overlay timer did not auto-dismiss after mouse leave'}
         }else{Write-Host 'Real timer hover could not be isolated; pure hover/leave transition tested.'}
@@ -1057,14 +1057,14 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       try{
         $controls=$layout.Sliders
         if(!$layout.Dialog -or $controls.SliderStyle.Items.Count -ne 3 -or $controls.IconStyle.Items.Count -ne 3 -or
-           $controls.CornerRadius.Minimum -ne 4 -or $controls.CornerRadius.Maximum -ne 50 -or $controls.HideSeconds.Minimum -ne 2 -or $controls.HideSeconds.Maximum -ne 10){throw 'Glass settings actual controls missing'}
+           $controls.CornerRadius.Minimum -ne 0 -or $controls.CornerRadius.Maximum -ne 50 -or $controls.HideTenths.Minimum -ne 3 -or $controls.HideTenths.Maximum -ne 100 -or $controls.TrackHeight.Minimum -ne 1 -or $controls.PanelHeight.Minimum -ne 34){throw 'Glass settings actual controls missing'}
         $layout.Mode.SelectedIndex=0
-        if(!$controls.SliderStyle.Enabled -or !$controls.IconStyle.Enabled -or !$controls.CornerRadius.Enabled -or !$controls.HideSeconds.Enabled -or $controls.Refraction.Enabled){throw 'Clear appearance controls incorrectly gated'}
+        if(!$controls.SliderStyle.Enabled -or !$controls.IconStyle.Enabled -or !$controls.CornerRadius.Enabled -or !$controls.HideTenths.Enabled -or $controls.Refraction.Enabled){throw 'Clear appearance controls incorrectly gated'}
         $layout.Mode.SelectedIndex=1
         if(!$controls.Refraction.Enabled){throw 'Optical settings disabled after selection'}
-        $controls.SliderStyle.SelectedIndex=1;$controls.IconStyle.SelectedIndex=2;$controls.CornerRadius.Value=12;$controls.HideSeconds.Value=7
+        $controls.SliderStyle.SelectedIndex=1;$controls.IconStyle.SelectedIndex=2;$controls.CornerRadius.Value=12;$controls.HideTenths.Value=7
         $selections=Get-GlassDialogOptions $layout.Mode $controls
-        if(!$selections.Optical -or $selections.SliderStyle -ne 1 -or $selections.IconStyle -ne 2 -or $selections.CornerRadius -ne 12 -or $selections.HideSeconds -ne 7){throw 'Glass settings UI failed to read user controls'}
+        if(!$selections.Optical -or $selections.SliderStyle -ne 1 -or $selections.IconStyle -ne 2 -or $selections.CornerRadius -ne 12 -or $selections.HideTenths -ne 7){throw 'Glass settings UI failed to read user controls'}
         foreach($control in $layout.Dialog.Controls){
           if($control.Right -gt $layout.Dialog.ClientSize.Width -or $control.Bottom -gt $layout.Dialog.ClientSize.Height){throw ('Glass settings control clipped: '+$control.Text)}
         }
@@ -1075,14 +1075,36 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if(!$o.Optical -or $o.Refraction -ne 40 -or $o.Dispersion -ne 0 -or $o.Blur -ne 8 -or $o.Band -ne 4 -or $o.BorderWidth -ne 30 -or $o.BorderOpacity -ne 100 -or $o.Shape -ne 350){throw 'Optical bounds regression'}
       $thick=[KeySwitch21.GlassOptions]::new($false,24,2,0,10,9,78,260,99)
       $thin=$thick.WithTrackHeight(-10)
-      if($thick.TrackHeight -ne 18 -or $thin.TrackHeight -ne 4 -or $thin.Same($thick) -or !(Get-GlassOptions (Glass-SettingsRecord $thick)).Same($thick) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic'})).TrackHeight -ne 10){throw 'Track thickness bounds, legacy migration or settings roundtrip failed'}
+      if($thick.TrackHeight -ne 18 -or $thin.TrackHeight -ne 1 -or $thin.Same($thick) -or !(Get-GlassOptions (Glass-SettingsRecord $thick)).Same($thick) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic'})).TrackHeight -ne 10){throw 'Track thickness bounds, legacy migration or settings roundtrip failed'}
       $tall=$thick.WithPanelHeight(200)
       $short=$tall.WithPanelHeight(0)
-      if($tall.PanelHeight -ne 100 -or $short.PanelHeight -ne 48 -or $short.TrackHeight -ne 18 -or $short.Same($tall) -or !(Get-GlassOptions (Glass-SettingsRecord $tall)).Same($tall) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic';TrackHeight=12})).PanelHeight -ne 74){throw 'Panel height bounds or legacy roundtrip regression'}
+      if($tall.PanelHeight -ne 100 -or $short.PanelHeight -ne 34 -or $short.TrackHeight -ne 18 -or $short.Same($tall) -or !(Get-GlassOptions (Glass-SettingsRecord $tall)).Same($tall) -or (Get-GlassOptions ([pscustomobject]@{Mode='Acrylic';TrackHeight=12})).PanelHeight -ne 74){throw 'Panel height bounds or legacy roundtrip regression'}
       $appearance=$short.WithAppearance(48,7,999,2,2,99)
       $legacy=Get-GlassOptions ([pscustomobject]@{Mode='Acrylic';PanelHeight=58;TrackHeight=7})
-      if($appearance.CornerRadius -ne 50 -or $appearance.SliderStyle -ne 2 -or $appearance.IconStyle -ne 2 -or $appearance.HideSeconds -ne 10 -or
-         !(Get-GlassOptions (Glass-SettingsRecord $appearance)).Same($appearance) -or $legacy.PanelHeight -ne 58 -or $legacy.TrackHeight -ne 7 -or $legacy.CornerRadius -ne 30 -or $legacy.HideSeconds -ne 5){throw 'Appearance style/radius/delay bounds or settings migration regression'}
+      if($appearance.CornerRadius -ne 50 -or $appearance.SliderStyle -ne 2 -or $appearance.IconStyle -ne 2 -or $appearance.HideTenths -ne 99 -or
+         !(Get-GlassOptions (Glass-SettingsRecord $appearance)).Same($appearance) -or $legacy.PanelHeight -ne 58 -or $legacy.TrackHeight -ne 7 -or $legacy.CornerRadius -ne 30 -or $legacy.HideTenths -ne 12){throw 'Appearance style/radius/delay bounds or settings migration regression'}
+      if((Get-GlassOptions ([pscustomobject]@{HideSeconds=5})).HideTenths -ne 12 -or
+         (Get-GlassOptions ([pscustomobject]@{HideSeconds=7})).HideTenths -ne 70 -or
+         (Get-GlassOptions ([pscustomobject]@{HideTenths=8;HideSeconds=5})).HideTenths -ne 8){throw 'Fine timeout legacy migration failed'}
+      if([KeySwitch21.BrightnessOverlay]::HoldDuration(3) -ne 300 -or [KeySwitch21.BrightnessOverlay]::HoldDuration(8) -ne 800 -or
+         [KeySwitch21.BrightnessOverlay]::HoldDuration(12) -ne 1200){throw 'Sub-second timeout precision failed'}
+      # Both user-supplied masks are actually drawn with identical alpha for black/white.
+      foreach($style in 0..1){
+        $black=New-Object Drawing.Bitmap(64,64);$white=New-Object Drawing.Bitmap(64,64)
+        try{
+          foreach($pair in @(@($black,[Drawing.Color]::Black),@($white,[Drawing.Color]::White))){
+            $g=[Drawing.Graphics]::FromImage($pair[0])
+            try{$g.Clear([Drawing.Color]::Transparent);[KeySwitch21.BrightnessGlyph]::Draw($g,$style,[Drawing.RectangleF]::new(0,0,64,64),$pair[1])}finally{$g.Dispose()}
+          }
+          $a=$black.GetPixel(32,32);$b=$white.GetPixel(32,32)
+          if($a.A -ne $b.A -or ($style -eq 0 -and $a.A -ne 0) -or ($style -eq 1 -and ($a.A -lt 240 -or $a.R -ne 0 -or $b.R -ne 255))){throw 'Supplied sun mask center or recoloring failed'}
+          $a=$black.GetPixel(32,4);$b=$white.GetPixel(32,4)
+          if($a.A -lt 200 -or $b.A -ne $a.A -or $a.R -ne 0 -or $b.R -ne 255){throw 'Supplied sun ray recoloring failed'}
+        }finally{$black.Dispose();$white.Dispose()}
+      }
+      if([KeySwitch21.LiquidGlassMaterial]::CompositeInk([Drawing.Color]::Black,[Drawing.Color]::FromArgb(64,255,255,255)).ToArgb() -ne [Drawing.Color]::White.ToArgb() -or
+         [KeySwitch21.LiquidGlassMaterial]::CompositeInk([Drawing.Color]::White,[Drawing.Color]::FromArgb(64,0,0,0)).ToArgb() -ne [Drawing.Color]::Black.ToArgb()){throw 'Clear backdrop adaptive icon contrast failed'}
+      Write-Host 'Fine delay migration, provided icon masks, black/white color and clear composition contrast passed.'
       $record=Glass-SettingsRecord $o
       if(!(Get-GlassOptions $record).Same($o) -or (Get-GlassOptions $null).Optical -or (Get-GlassOptions ([pscustomobject]@{Mode='invalid'})).Optical){throw 'Optical mode preferences regression'}
       $sampleBounds=[Drawing.Rectangle]::new(-1500,100,336,76)
