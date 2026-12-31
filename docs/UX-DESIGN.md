@@ -41,3 +41,8 @@ The default is an understated fluid rail without a protruding thumb, with slim-g
 ## 4.1.20 fine adjustments and supplied icons
 
 Use the supplied outline and filled sun alpha masks, tinted black or white for contrast. Clear mode samples only nine local icon-area colors while hidden and composites the glass tint for contrast; optical mode uses its already-rendered texture. No extra desktop bitmap, storage or network. On failure or opaque/high-contrast surfaces, fall back to theme/system colors. Preserve the actual hit area for the 1 DIP rail and 34 DIP body, independent radius down to zero, and allow tenths of a second idle timing (0.3–10 s; 1.2 s default). The older 5 s default migrates, other custom delays are retained.
+
+
+## 4.1.21 brightness input and truthful feedback
+
+Brightness-only auto-repeat, exact calibrated Fn action keys, single-flight hardware writes, a bounded same-direction coalescing buffer and latest-direction replacement prevent stale pending work. On uncertain readback, clear pending input, briefly cool down, and do not show an unconfirmed target. A repeated burst checks the last confirmed endpoint and raw level; confirmation requires two exact samples. DDC 100% is reserved for its raw maximum. Other actions, screenshot and distinct gestures retain non-repeat semantics.

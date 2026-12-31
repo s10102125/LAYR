@@ -464,7 +464,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.20 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.21 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,574)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -536,7 +536,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.20 Beta' 500 29 126 26
+$ver=Label '4.1.21 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -1053,7 +1053,8 @@ namespace KeySwitch21 {
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint tid,uint msg,IntPtr w,IntPtr l);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
-    readonly HashSet<uint> keys=new HashSet<uint>(), held=new HashSet<uint>();
+    readonly HashSet<uint> keys=new HashSet<uint>(), held=new HashSet<uint>(), repeatKeys=new HashSet<uint>();
+    readonly Dictionary<uint,uint> repeatAt=new Dictionary<uint,uint>();
     readonly IntPtr target;
     readonly int generation;
     readonly bool probe;
@@ -1071,7 +1072,7 @@ namespace KeySwitch21 {
       this.target=target;this.generation=generation;this.probe=probe;this.screenshotPair=screenshotPair;this.screenshotClipboard=screenshotClipboard;this.screenshotSnip=screenshotSnip;
       if(screenshotPair)keys.Add(45);
       else if(probe){for(uint k=112;k<=183;k++)if(IsCandidate(k))keys.Add(k);}
-      else foreach(var r in rows){foreach(uint key in HotkeyWindow.FunctionInterceptKeys(r))keys.Add(key);}
+      else foreach(var r in rows){foreach(uint key in HotkeyWindow.FunctionInterceptKeys(r)){keys.Add(key);if(HotkeyWindow.FunctionBrightnessRepeat(r,key))repeatKeys.Add(key);}}
       callback=Handle;
       thread=new System.Threading.Thread(Loop);thread.IsBackground=true;thread.Start();
     }
@@ -1113,7 +1114,7 @@ namespace KeySwitch21 {
     }
     IntPtr Handle(int code,IntPtr w,IntPtr l) {
       try {
-        if(!probe&&!Fresh()){held.Clear();return CallNextHookEx(IntPtr.Zero,code,w,l);}
+        if(!probe&&!Fresh()){held.Clear();repeatAt.Clear();return CallNextHookEx(IntPtr.Zero,code,w,l);}
         if(code>=0&&running) {
           uint key=(uint)Marshal.ReadInt32(l); // never parse non-candidate keys
           if(keys.Contains(key)) {
@@ -1121,13 +1122,19 @@ namespace KeySwitch21 {
             if((data.Flags&0x12)==0) {
               int msg=w.ToInt32();
               if(msg==0x101||msg==0x105) {
-                if(held.Remove(key))return new IntPtr(1);
+                repeatAt.Remove(key);if(held.Remove(key))return new IntPtr(1);
               } else if(msg==0x100||msg==0x104) {
                 if(probe){
                   if(ShouldIntercept(key,data.Flags,ModifiersDown(),true))PostMessage(target,WM_PROBE,new IntPtr((int)key),new IntPtr(generation));
                   return CallNextHookEx(IntPtr.Zero,code,w,l);
                 }
-                if(held.Contains(key))return new IntPtr(1);
+                if(held.Contains(key)){
+                  uint previous;
+                  if(repeatKeys.Contains(key)&&repeatAt.TryGetValue(key,out previous)&&HotkeyWindow.BrightnessRepeatDue(previous,data.Time)&&ShouldIntercept(key,data.Flags,ModifiersDown(),true)){
+                    if(PostMessage(target,WM_FN,new IntPtr((int)key),new IntPtr(generation)))repeatAt[key]=data.Time;
+                  }
+                  return new IntPtr(1);
+                }
                 // Only the configured Insert screenshot pair bypasses MOD_WIN registration.
                 // Preserve all unrelated key combinations, do not inspect characters or intercept Win itself.
                 if(screenshotPair){
@@ -1142,7 +1149,7 @@ namespace KeySwitch21 {
                 }
                 if(ShouldIntercept(key,data.Flags,ModifiersDown(),true)&&
                   PostMessage(target,WM_FN,new IntPtr((int)key),new IntPtr(generation))) {
-                  held.Add(key);return new IntPtr(1);
+                  held.Add(key);if(repeatKeys.Contains(key))repeatAt[key]=data.Time;return new IntPtr(1);
                 }
               }
             }
@@ -1762,6 +1769,7 @@ namespace KeySwitch21 {
     long sliderSentAt;
     const int SliderIntervalMs=90;
     public bool SliderAvailable {get{return sliderRequest!=null&&!preview&&!syntheticPreview&&percent>=0;}}
+    public void KeepAliveForKeyRepeat(){if(Visible&&!preview)presentedAt=motion.ElapsedMilliseconds;}
     public bool SliderDragging {get{return sliderDragging;}}
     public bool SliderPending {get{return sliderPending;}}
     public static int HoldDuration(int seconds){return Math.Max(3,Math.Min(100,seconds))*100;}
@@ -2544,6 +2552,36 @@ namespace KeySwitch21 {
       base.Dispose(disposing);
     }
   }
+  public sealed class BrightnessIntent {
+    public readonly int Delta,Screens;
+    public readonly bool External;
+    public readonly IntPtr Monitor;
+    public readonly string Display;
+    public readonly Rectangle Area;
+    public readonly long At;
+    public BrightnessIntent(int delta,bool external,IntPtr monitor,string display,int screens,Rectangle area,long at){
+      Delta=Math.Max(-100,Math.Min(100,delta));External=external;Monitor=monitor;Display=display;Screens=screens;Area=area;At=at;
+    }
+    public bool SameTarget(BrightnessIntent other){
+      return other!=null&&External==other.External&&Monitor==other.Monitor&&Screens==other.Screens&&String.Equals(Display,other.Display,StringComparison.OrdinalIgnoreCase);
+    }
+  }
+  public sealed class BrightnessRepeatBuffer {
+    const long Expiry=1800;
+    BrightnessIntent pending;
+    public bool HasPending{get{return pending!=null;}}
+    public void Clear(){pending=null;}
+    public void Offer(BrightnessIntent next){
+      if(next==null||next.Delta==0)return;
+      int amount=next.Delta;
+      if(pending!=null&&next.At>=pending.At&&next.At-pending.At<=Expiry&&next.SameTarget(pending)&&Math.Sign(next.Delta)==Math.Sign(pending.Delta))amount+=pending.Delta;
+      pending=new BrightnessIntent(amount,next.External,next.Monitor,next.Display,next.Screens,next.Area,next.At);
+    }
+    public BrightnessIntent Take(long now){
+      var value=pending;pending=null;
+      return value!=null&&now>=value.At&&now-value.At<=Expiry?value:null;
+    }
+  }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
     const int WM_HOTKEY=0x0312;
     const uint MOD_NOREPEAT=0x4000;
@@ -2622,6 +2660,10 @@ namespace KeySwitch21 {
       return row.MediaFirst?new uint[]{row.ReturnKey}:new uint[]{row.Key,row.ReturnKey};
     }
     public static uint FunctionActionKey(FunctionRowRule row){return row.MediaFirst?row.ReturnKey:row.Key;}
+    public static bool IsBrightnessAction(string action){return action=="BrightnessUp"||action=="BrightnessDown"||action=="BrightnessExternalUp"||action=="BrightnessExternalDown";}
+    public static bool FunctionBrightnessRepeat(FunctionRowRule row,uint key){return row!=null&&IsBrightnessAction(row.Action)&&key==FunctionActionKey(row);}
+    public static bool BrightnessRepeatDue(uint previous,uint now){return unchecked(now-previous)>=100;}
+    public static uint ShortcutHotkeyModifiers(string action,uint modifiers){return IsBrightnessAction(action)?modifiers:MOD_NOREPEAT|modifiers;}
     public static bool FunctionHookDecision(uint key,uint flags,bool modifier,bool mapped) {
       return FunctionRowHook.ShouldIntercept(key,flags,modifier,mapped);
     }
@@ -2784,7 +2826,7 @@ namespace KeySwitch21 {
       var failures=new List<string>();
       foreach(int i in picked){
         var r=advancedRules[i];int id=AdvancedBase+i;
-        if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))advancedActive.Add(id,new ActiveGesture{Rule=r});
+        if(RegisterHotKey(Handle,id,r.Gesture=="Press"?ShortcutHotkeyModifiers(r.Action,r.Modifiers):MOD_NOREPEAT|r.Modifiers,r.Key))advancedActive.Add(id,new ActiveGesture{Rule=r});
         else failures.Add(Describe(r.Key,r.Modifiers));
       }
       AdvancedRegistrationFailed=failures.Count>0;
@@ -2934,7 +2976,7 @@ namespace KeySwitch21 {
       }
       foreach(var r in rules) {
         if(screenshotHook!=null&&r.Key==45&&((r.Modifiers==8&&r.Action=="Save")||(pairClipboard&&r.Modifiers==0&&r.Action=="Clipboard")||(pairSnip&&r.Modifiers==0&&r.Action=="Snip")))continue;
-        if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))active.Add(id,new ShortcutRule{Key=r.Key,Modifiers=r.Modifiers,Action=r.Action});
+        if(RegisterHotKey(Handle,id,ShortcutHotkeyModifiers(r.Action,r.Modifiers),r.Key))active.Add(id,new ShortcutRule{Key=r.Key,Modifiers=r.Modifiers,Action=r.Action});
         else bad.Add(Describe(r.Key,r.Modifiers)+"（"+Marshal.GetLastWin32Error().ToString()+"）");
         id++;
       }
@@ -2950,7 +2992,7 @@ namespace KeySwitch21 {
     }
     public void Stop() {
       System.Threading.Interlocked.Increment(ref brightnessGeneration);
-      brightnessEndpoint=null;HideBrightnessOverlay();
+      brightnessEndpoint=null;brightnessRepeats.Clear();lastRelativeEndpoint=null;lastRelativeIntent=null;brightnessBlockedUntil=0;HideBrightnessOverlay();
       CancelSnippingTool();StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
@@ -2970,7 +3012,13 @@ namespace KeySwitch21 {
     long lastBrightnessWarningAt;
     readonly Stopwatch brightnessNoticeClock=Stopwatch.StartNew();
     Rectangle brightnessArea;
-    sealed class BrightnessEndpoint {internal string WmiId,Display,Description;internal IntPtr Monitor;}
+    sealed class BrightnessEndpoint {internal string WmiId,Display,Description;internal IntPtr Monitor;internal long Confirmed,Minimum,Maximum;}
+    readonly BrightnessRepeatBuffer brightnessRepeats=new BrightnessRepeatBuffer();
+    BrightnessIntent brightnessInFlight,lastRelativeIntent;
+    BrightnessEndpoint lastRelativeEndpoint;
+    long lastRelativeAt,brightnessBlockedUntil;
+    public static bool BrightnessReadbackMatches(long target,long actual,long second){return target==actual&&target==second;}
+    public static bool BrightnessBaselineMatches(long previous,long current,long min,long max,long previousMin,long previousMax){return current==previous&&min==previousMin&&max==previousMax&&current>=min&&current<=max;}
     BrightnessEndpoint brightnessEndpoint;
     volatile BrightnessEndpoint completionEndpoint;
     static BrightnessOverlay brightnessOverlay;
@@ -3033,7 +3081,8 @@ namespace KeySwitch21 {
     }
     public static int BrightnessPercentage(uint min,uint current,uint max){
       if(min>=max||current<min||current>max)return -1;
-      return (int)Math.Round(((long)current-min)*100.0/((long)max-min),MidpointRounding.AwayFromZero);
+      if(current==max)return 100;if(current==min)return 0;
+      return Math.Max(1,Math.Min(99,(int)Math.Round(((long)current-min)*100.0/((long)max-min),MidpointRounding.AwayFromZero)));
     }
     public static int PackBrightnessResult(int status,int percent){return (status&255)|((percent>=0&&percent<=100?percent+1:0)<<8);}
     public static int BrightnessResultPercent(int packed){int p=(packed>>8)&255;return p>=1&&p<=101?p-1:-1;}
@@ -3078,7 +3127,7 @@ namespace KeySwitch21 {
       }
       return -1;
     }
-    static int TryWmiBrightness(int amount,BrightnessEndpoint expected,Func<bool> activeRequest,out int percent,out BrightnessEndpoint selected){
+    static int TryWmiBrightness(int amount,BrightnessEndpoint expected,bool absolute,Func<bool> activeRequest,out int percent,out BrightnessEndpoint selected){
       percent=-1;selected=null;bool attempted=false,accepted=false;
       try{
         var scope=new ManagementScope(@"root\WMI");
@@ -3095,8 +3144,7 @@ namespace KeySwitch21 {
         if(panels.Count!=1)return BrightAmbiguous; // do not change two built-in panels arbitrarily
         WmiPanel panel=panels[0];
         if(expected!=null&&!String.Equals(expected.WmiId,panel.Id,StringComparison.OrdinalIgnoreCase))return BrightUnavailable;
-        int value=expected==null?ChooseWmiLevel(panel.Current,amount,panel.Levels):ChooseWmiTarget(panel.Current,amount,panel.Levels);
-        int delta=value-panel.Current;
+        int value=-1;
         // Ensure exactly one matching endpoint before the single write.
         ManagementObject target=null;int matches=0;
         try{
@@ -3109,8 +3157,30 @@ namespace KeySwitch21 {
           }
           if(matches!=1)return matches==0?BrightUnavailable:BrightAmbiguous;
           if(!activeRequest())return BrightCancelled;
-          selected=new BrightnessEndpoint{WmiId=panel.Id};
-          if(value==panel.Current){percent=panel.Current;return BrightLimit;}
+          // Query the panel immediately before a write. During a burst refuse
+          // stale/regressing readbacks rather than calculating from an old level.
+          int fresh=-1,previousRead=panel.Current;
+          foreach(int delay in new[]{0,100,180}){
+            if(delay>0)System.Threading.Thread.Sleep(delay);
+            if(!activeRequest())return BrightCancelled;
+            int read=-1;try{read=ReadWmiPanel(scope,panel.Id);}catch{}
+            if(read>=0&&(absolute||(expected!=null?BrightnessBaselineMatches(expected.Confirmed,read,0,100,expected.Minimum,expected.Maximum):read==previousRead))){
+              fresh=read;break;
+            }
+            previousRead=read;
+          }
+          if(fresh<0)return BrightFailed;
+          panel.Current=fresh;
+          value=absolute?ChooseWmiTarget(fresh,amount,panel.Levels):ChooseWmiLevel(fresh,amount,panel.Levels);
+          selected=new BrightnessEndpoint{WmiId=panel.Id,Minimum=0,Maximum=100};
+          if(value==fresh){
+            System.Threading.Thread.Sleep(100);
+            if(!activeRequest())return BrightCancelled;
+            int limitRead=-1;try{limitRead=ReadWmiPanel(scope,panel.Id);}catch{}
+            if(!BrightnessReadbackMatches(value,fresh,limitRead))return BrightFailed;
+            percent=fresh;selected.Confirmed=fresh;return BrightLimit;
+          }
+          if(!activeRequest())return BrightCancelled;
           using(var args=target.GetMethodParameters("WmiSetBrightness")){
             args["Timeout"]=(uint)0;args["Brightness"]=(byte)value;
             attempted=true;
@@ -3123,20 +3193,22 @@ namespace KeySwitch21 {
         }finally{if(target!=null)target.Dispose();}
         // Read the SAME active panel afresh; no second write and no provider switch.
         var elapsed=Stopwatch.StartNew();
-        foreach(int delay in new[]{0,120,250,350}){
+        long prior=-1;
+        foreach(int delay in new[]{0,120,180,250,350}){
           if(!activeRequest())return BrightCancelled;
-          if(elapsed.ElapsedMilliseconds>1000)break;
+          if(elapsed.ElapsedMilliseconds>1600)break;
           if(delay>0)System.Threading.Thread.Sleep(delay);
           if(!activeRequest())return BrightCancelled;
           try{
             int after=ReadWmiPanel(scope,panel.Id);
-            if(after>=0&&(expected==null?BrightnessDirectionChanged(panel.Current,after,delta):after==value)){percent=after;return BrightApplied;}
-          }catch{}
+            if(BrightnessReadbackMatches(value,after,prior)){percent=after;selected.Confirmed=after;return BrightApplied;}
+            prior=after;
+          }catch{prior=-1;}
         }
         return BrightnessWriteOutcome(accepted,false);
       }catch{return attempted?BrightnessWriteOutcome(accepted,false):BrightUnavailable;}
     }
-    static int TryDdcBrightness(IntPtr logicalMonitor,int amount,BrightnessEndpoint expected,Func<bool> activeRequest,out int percent,out BrightnessEndpoint selected){
+    static int TryDdcBrightness(IntPtr logicalMonitor,int amount,BrightnessEndpoint expected,bool absolute,Func<bool> activeRequest,out int percent,out BrightnessEndpoint selected){
       percent=-1;selected=null;
       if(logicalMonitor==IntPtr.Zero)return BrightUnavailable;
       PhysicalMonitor[] physical=new PhysicalMonitor[1];bool attempted=false,accepted=false;
@@ -3149,66 +3221,112 @@ namespace KeySwitch21 {
         if(expected!=null&&(!String.Equals(expected.Display,display,StringComparison.OrdinalIgnoreCase)||!String.Equals(expected.Description,description,StringComparison.Ordinal)))return BrightUnavailable;
         if(!GetMonitorCapabilities(handle,out capabilities,out temperatures)||(capabilities&2)==0)return BrightUnavailable;
         if(!GetMonitorBrightness(handle,out min,out current,out max)||min>=max||current<min||current>max)return BrightUnavailable;
-        uint next=expected==null?BrightnessStep(min,current,max,amount):BrightnessTarget(min,max,amount);
-        int delta=next>current?1:next<current?-1:0;
-        if(!String.IsNullOrEmpty(display)&&!String.IsNullOrEmpty(description))selected=new BrightnessEndpoint{Monitor=logicalMonitor,Display=display,Description=description};
-        if(next==current){percent=BrightnessPercentage(min,current,max);return BrightLimit;}
+        if(!absolute&&expected!=null&&!BrightnessBaselineMatches(expected.Confirmed,current,min,max,expected.Minimum,expected.Maximum)){
+          bool matched=false;
+          foreach(int delay in new[]{100,180}){
+            System.Threading.Thread.Sleep(delay);if(!activeRequest())return BrightCancelled;
+            if(GetMonitorBrightness(handle,out min,out current,out max)&&BrightnessBaselineMatches(expected.Confirmed,current,min,max,expected.Minimum,expected.Maximum)){matched=true;break;}
+          }
+          if(!matched)return BrightFailed;
+        }
+        if(!absolute&&expected==null){
+          uint stableMin,stableCurrent,stableMax;
+          if(!activeRequest())return BrightCancelled;
+          if(!GetMonitorBrightness(handle,out stableMin,out stableCurrent,out stableMax)||!BrightnessBaselineMatches(current,stableCurrent,stableMin,stableMax,min,max))return BrightFailed;
+        }
+        uint next=absolute?BrightnessTarget(min,max,amount):BrightnessStep(min,current,max,amount);
+        if(!String.IsNullOrEmpty(display)&&!String.IsNullOrEmpty(description))selected=new BrightnessEndpoint{Monitor=logicalMonitor,Display=display,Description=description,Minimum=min,Maximum=max};
+        if(next==current){
+          System.Threading.Thread.Sleep(100);if(!activeRequest())return BrightCancelled;
+          uint readMin,readCurrent,readMax;
+          if(!GetMonitorBrightness(handle,out readMin,out readCurrent,out readMax)||readMin!=min||readMax!=max||!BrightnessReadbackMatches(next,current,readCurrent))return BrightFailed;
+          percent=BrightnessPercentage(min,current,max);if(selected!=null)selected.Confirmed=current;return BrightLimit;
+        }
         if(!activeRequest())return BrightCancelled;
         attempted=true;
         try{accepted=SetMonitorBrightness(handle,next);}catch{}
         var elapsed=Stopwatch.StartNew();
-        foreach(int delay in new[]{0,120,250,350}){
+        long prior=-1;
+        foreach(int delay in new[]{0,120,180,250,350}){
           if(!activeRequest())return BrightCancelled;
-          if(elapsed.ElapsedMilliseconds>1000)break;
+          if(elapsed.ElapsedMilliseconds>1600)break;
           if(delay>0)System.Threading.Thread.Sleep(delay);
           if(!activeRequest())return BrightCancelled;
           uint afterMin,after,afterMax;
           try{
-            if(GetMonitorBrightness(handle,out afterMin,out after,out afterMax)&&afterMin==min&&afterMax==max&&after>=min&&after<=max&&(expected==null?BrightnessDirectionChanged(current,after,delta):after==next)){
-              percent=BrightnessPercentage(min,after,max);return BrightApplied;
-            }
-          }catch{}
+            if(GetMonitorBrightness(handle,out afterMin,out after,out afterMax)&&afterMin==min&&afterMax==max&&after>=min&&after<=max){
+              if(BrightnessReadbackMatches(next,after,prior)){percent=BrightnessPercentage(min,after,max);if(selected!=null)selected.Confirmed=after;return BrightApplied;}
+              prior=after;
+            }else prior=-1;
+          }catch{prior=-1;}
         }
         return BrightnessWriteOutcome(accepted,false);
       }catch{return attempted?BrightnessWriteOutcome(accepted,false):BrightUnavailable;}
       finally{if(physical[0].Handle!=IntPtr.Zero){try{DestroyPhysicalMonitor(physical[0].Handle);}catch{}}}
     }
-    void ChangeBrightness(int delta,bool externalOnly=false){StartBrightness(delta,externalOnly,null);}
+    BrightnessIntent CaptureBrightnessIntent(int delta,bool externalOnly){
+      IntPtr monitor=IntPtr.Zero;int screens=0;Rectangle area=Rectangle.Empty;string display=null;
+      try{screens=Screen.AllScreens.Length;var p=Cursor.Position;area=BrightnessWorkArea();monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);display=BrightnessDisplayName(monitor);}catch{}
+      return new BrightnessIntent(delta,externalOnly,monitor,display,screens,area,brightnessNoticeClock.ElapsedMilliseconds);
+    }
+    void ChangeBrightness(int delta,bool externalOnly=false){
+      if(brightnessNoticeClock.ElapsedMilliseconds<brightnessBlockedUntil)return;
+      var intent=CaptureBrightnessIntent(delta,externalOnly);
+      if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed&&(brightnessOverlay.SliderAvailable||brightnessOverlay.SliderPending||brightnessOverlay.SliderDragging))brightnessOverlay.SetAdjustmentHandler(null);
+      if(System.Threading.Volatile.Read(ref brightnessBusy)!=0){brightnessRepeats.Offer(intent);if(brightnessOverlay!=null&&!brightnessOverlay.IsDisposed)brightnessOverlay.KeepAliveForKeyRepeat();return;}
+      brightnessRepeats.Clear();
+      StartRelativeBrightness(intent);
+    }
+    void StartRelativeBrightness(BrightnessIntent intent){
+      if(intent==null)return;
+      long now=brightnessNoticeClock.ElapsedMilliseconds;
+      BrightnessEndpoint guard=lastRelativeIntent!=null&&lastRelativeIntent.SameTarget(intent)&&now-lastRelativeAt<=1800?lastRelativeEndpoint:null;
+      StartBrightness(intent.Delta,intent.External,guard,false,intent);
+    }
     bool ChangeBrightnessAbsolute(int target){
       var endpoint=brightnessEndpoint;
-      return endpoint!=null&&StartBrightness(target,false,endpoint);
+      if(endpoint==null||brightnessRepeats.HasPending||brightnessNoticeClock.ElapsedMilliseconds<brightnessBlockedUntil)return false;
+      lastRelativeEndpoint=null;lastRelativeIntent=null;
+      return StartBrightness(target,false,endpoint,true,null);
     }
-    bool StartBrightness(int amount,bool externalOnly,BrightnessEndpoint expected){
+    bool StartBrightness(int amount,bool externalOnly,BrightnessEndpoint expected,bool absolute,BrightnessIntent intent){
       if(System.Threading.Interlocked.CompareExchange(ref brightnessBusy,1,0)!=0)return false;
-      brightnessWasSlider=expected!=null;
+      brightnessWasSlider=absolute;brightnessInFlight=intent;
       brightnessEndpoint=null;
-      if(expected==null&&brightnessOverlay!=null&&!brightnessOverlay.IsDisposed)brightnessOverlay.SetAdjustmentHandler(null);
+      if(!absolute&&brightnessOverlay!=null&&!brightnessOverlay.IsDisposed)brightnessOverlay.SetAdjustmentHandler(null);
       int generation=System.Threading.Volatile.Read(ref brightnessGeneration);
-      IntPtr target=Handle, monitor=IntPtr.Zero;int logicalScreens=0;
-      if(expected!=null)monitor=expected.Monitor;
-      else try{logicalScreens=Screen.AllScreens.Length;var p=Cursor.Position;brightnessArea=BrightnessWorkArea();monitor=MonitorFromPoint(new BrightnessPoint{X=p.X,Y=p.Y},0);}
-      catch{} // WMI can still work even if no desktop screen is discoverable.
+      IntPtr target=Handle, monitor=expected!=null?expected.Monitor:intent!=null?intent.Monitor:IntPtr.Zero;
+      int logicalScreens=intent!=null?intent.Screens:0;
+      if(intent!=null)brightnessArea=intent.Area;
       bool queued=System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused){
         Func<bool> activeRequest=delegate{return System.Threading.Volatile.Read(ref brightnessGeneration)==generation;};
-        int result=BrightUnavailable,percent=-1;
+        int result=BrightCancelled,percent=-1;
         bool posted=false;BrightnessEndpoint selected=null;
         try{
           if(activeRequest()){
-            // Absolute slider gestures never switch provider or display.
+            result=BrightUnavailable;
+            // Relative bursts and absolute slider gestures stay on the confirmed endpoint.
             if(expected!=null){
-              if(expected.WmiId!=null)result=TryWmiBrightness(amount,expected,activeRequest,out percent,out selected);
-              else result=TryDdcBrightness(monitor,amount,expected,activeRequest,out percent,out selected);
+              if(expected.WmiId!=null)result=TryWmiBrightness(amount,expected,absolute,activeRequest,out percent,out selected);
+              else if(!String.IsNullOrEmpty(expected.Display)&&String.Equals(expected.Display,BrightnessDisplayName(monitor),StringComparison.OrdinalIgnoreCase))result=TryDdcBrightness(monitor,amount,expected,absolute,activeRequest,out percent,out selected);
             }else{
-              if(!externalOnly)result=TryWmiBrightness(amount,null,activeRequest,out percent,out selected);
-              if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly))result=TryDdcBrightness(monitor,amount,null,activeRequest,out percent,out selected);
-              else if(result==BrightUnavailable&&logicalScreens>1)result=BrightAmbiguous;
+              if(!externalOnly)result=TryWmiBrightness(amount,null,false,activeRequest,out percent,out selected);
+              if(activeRequest()&&BrightnessFallbackAllowed(result,logicalScreens,externalOnly)){
+                // A queued adjustment must not migrate to another screen after topology changes.
+                if(intent!=null&&Screen.AllScreens.Length==logicalScreens&&!String.IsNullOrEmpty(intent.Display)&&String.Equals(intent.Display,BrightnessDisplayName(monitor),StringComparison.OrdinalIgnoreCase))
+                  result=TryDdcBrightness(monitor,amount,null,false,activeRequest,out percent,out selected);
+              }else if(result==BrightUnavailable&&logicalScreens>1)result=BrightAmbiguous;
             }
           }
-          if(activeRequest()){
-            completionEndpoint=(result==BrightApplied||result==BrightLimit)&&percent>=0?selected:null;
-            posted=PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(PackBrightnessResult(result,percent)),new IntPtr(generation));
-          }
-        }catch{}finally{if(!posted)System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
+        }catch{result=BrightFailed;percent=-1;selected=null;}
+        finally{
+          if(!activeRequest()){result=BrightCancelled;percent=-1;selected=null;}
+          completionEndpoint=(result==BrightApplied||result==BrightLimit)&&percent>=0?selected:null;
+          // Even cancelled workers release the single-flight slot on the UI
+          // thread. Old generations cannot publish results or restore a queue.
+          try{posted=PostMessage(target,WM_BRIGHTNESS_RESULT,new IntPtr(PackBrightnessResult(result,percent)),new IntPtr(generation));}catch{}
+          if(!posted)System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
+        }
       });
       if(!queued)System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
       return queued;
@@ -3538,18 +3656,28 @@ namespace KeySwitch21 {
     protected override void WndProc(ref Message m) {
       if(m.Msg==WM_BRIGHTNESS_RESULT){
         bool current=m.LParam.ToInt32()==brightnessGeneration;
+        bool slider=brightnessWasSlider;
+        var done=brightnessInFlight;brightnessInFlight=null;
         brightnessEndpoint=current?completionEndpoint:null;completionEndpoint=null;
         System.Threading.Interlocked.Exchange(ref brightnessBusy,0);
-        if(current){
-          int packed=m.WParam.ToInt32(),result=packed&255;
-          if(brightnessWasSlider){
-            if(brightnessOverlay==null||brightnessOverlay.IsDisposed||!brightnessOverlay.Visible||!brightnessOverlay.SliderPending){brightnessEndpoint=null;return;}
-            if((result==BrightApplied||result==BrightLimit)&&brightnessEndpoint!=null){
-              brightnessOverlay.CompleteSliderReadback(BrightnessResultPercent(packed));return;
-            }
-          }
-          ShowBrightnessResult(packed);
+        if(!current){
+          StartRelativeBrightness(brightnessRepeats.Take(brightnessNoticeClock.ElapsedMilliseconds));return;
         }
+        int packed=m.WParam.ToInt32(),result=packed&255;
+        bool confirmed=(result==BrightApplied||result==BrightLimit)&&BrightnessResultPercent(packed)>=0;
+        if(confirmed&&done!=null&&brightnessEndpoint!=null){
+          lastRelativeIntent=done;lastRelativeEndpoint=brightnessEndpoint;lastRelativeAt=brightnessNoticeClock.ElapsedMilliseconds;
+        }else{lastRelativeIntent=null;lastRelativeEndpoint=null;}
+        if(!confirmed||brightnessEndpoint==null)brightnessRepeats.Clear(); // never repeat an uncertain or unidentified write
+        if(result==BrightPending||result==BrightFailed)brightnessBlockedUntil=brightnessNoticeClock.ElapsedMilliseconds+1500;
+        var next=brightnessRepeats.Take(brightnessNoticeClock.ElapsedMilliseconds);
+        if(slider&&next==null){
+          if(brightnessOverlay==null||brightnessOverlay.IsDisposed||!brightnessOverlay.Visible||!brightnessOverlay.SliderPending){brightnessEndpoint=null;return;}
+          if(confirmed&&brightnessEndpoint!=null){brightnessOverlay.CompleteSliderReadback(BrightnessResultPercent(packed));return;}
+        }
+        // Do not re-arm a drag callback between queued keyboard requests.
+        ShowBrightnessResult(packed);
+        if(next!=null)StartRelativeBrightness(next);
         return;
       }
       if(m.Msg==0x8043){
@@ -3591,7 +3719,7 @@ namespace KeySwitch21 {
       ShortcutRule r;
       if(m.Msg==WM_HOTKEY && active.TryGetValue(m.WParam.ToInt32(),out r)) {
         long l=m.LParam.ToInt64();
-        if(((l>>16)&0xFFFF)==r.Key && (l&15)==r.Modifiers) {
+        if(((l>>16)&0xFFFF)==r.Key && (l&15)==r.Modifiers&&(!IsBrightnessAction(r.Action)||unchecked((uint)(Environment.TickCount-GetMessageTime()))<1000)) {
           try{RunAction(r.Action);}catch(Exception e){MessageBox.Show(e.Message,"LAYR");}
         }
         return;
@@ -5276,7 +5404,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.20 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.21 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -5323,7 +5451,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.20 Beta'
+    'LAYR 4.1.21 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -5550,7 +5678,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.20'){
+    if($latest -gt [version]'4.1.21'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

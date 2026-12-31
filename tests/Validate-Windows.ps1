@@ -323,7 +323,7 @@ if(![KeySwitch21.HotkeyWindow]::BrightnessFallbackAllowed(0,1,$false) -or [KeySw
 foreach($action in @('BrightnessExternalUp','BrightnessExternalDown')){
   if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 172 0 $action)))){throw 'External brightness shortcut rejected'}
 }
-foreach($case in @(@(0,0,100,0),@(0,100,100,100),@(10,35,60,50),@(10,20,60,20),@(20,20,20,-1),@(10,61,60,-1))){
+foreach($case in @(@(0,0,100,0),@(0,100,100,100),@(10,35,60,50),@(10,20,60,20),@(20,20,20,-1),@(10,61,60,-1),@(0,999,1000,99),@(0,1000,1000,100),@(0,1,1000,1))){
   if([KeySwitch21.HotkeyWindow]::BrightnessPercentage($case[0],$case[1],$case[2]) -ne $case[3]){throw 'Brightness percentage regression'}
 }
 foreach($pct in @(-1,0,5,50,100,101)){
@@ -336,6 +336,47 @@ if(![KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,
  [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,$false,$false) -or
  [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(112,0,$false,$true,$true,$true) -or
  [KeySwitch21.HotkeyWindow]::PlainFunctionFallbackAllowed(123,0,$false,$true,$true,$false)){throw 'Command-only fallback gate regression'}
+# Exact consecutive readback: a moving/intermediate or stale value is not confirmation.
+if([KeySwitch21.HotkeyWindow]::BrightnessReadbackMatches(100,90,80) -or
+   [KeySwitch21.HotkeyWindow]::BrightnessReadbackMatches(100,100,90) -or
+   [KeySwitch21.HotkeyWindow]::BrightnessReadbackMatches(40,50,50) -or
+   ![KeySwitch21.HotkeyWindow]::BrightnessReadbackMatches(100,100,100)){throw 'Exact double confirmation regression'}
+if([KeySwitch21.HotkeyWindow]::BrightnessBaselineMatches(80,70,0,100,0,100) -or
+   [KeySwitch21.HotkeyWindow]::BrightnessBaselineMatches(80,80,0,101,0,100) -or
+   ![KeySwitch21.HotkeyWindow]::BrightnessBaselineMatches(80,80,0,100,0,100)){throw 'Stale or changed-range burst baseline accepted'}
+# Same production buffer, simulated rapid taps and hardware readback.
+$buffer=New-Object KeySwitch21.BrightnessRepeatBuffer
+$area=[Drawing.Rectangle]::new(0,0,1920,1040)
+function BrightIntent([int]$delta,[long]$at,[int]$monitor=1,[bool]$external=$false){
+  [KeySwitch21.BrightnessIntent]::new($delta,$external,[IntPtr]::new($monitor),('DISPLAY'+$monitor),1,$area,$at)
+}
+$buffer.Offer((BrightIntent 10 10));$buffer.Offer((BrightIntent 10 20));$buffer.Offer((BrightIntent 10 30))
+$batched=$buffer.Take(40)
+if($batched.Delta -ne 30 -or $buffer.HasPending){throw 'Repeated brighter taps lost or replayed'}
+$buffer.Offer((BrightIntent 10 100));$buffer.Offer((BrightIntent 10 110));$buffer.Offer((BrightIntent -10 120));$buffer.Offer((BrightIntent -10 130))
+if($buffer.Take(140).Delta -ne -20){throw 'Opposite direction retained stale backlog'}
+$buffer.Offer((BrightIntent -10 200 1 $true));$buffer.Offer((BrightIntent -10 210 2 $true))
+$pinned=$buffer.Take(220)
+if($pinned.Delta -ne -10 -or $pinned.Monitor.ToInt64() -ne 2){throw 'Brightness queue mixed different displays'}
+$buffer.Offer((BrightIntent 10 300));if($buffer.Take(2200)){throw 'Expired brightness intent replayed'}
+foreach($i in 1..30){$buffer.Offer((BrightIntent 10 (2300+$i)))}
+if($buffer.Take(2400).Delta -ne 100){throw 'Repeated request unbounded'}
+$buffer.Offer((BrightIntent -10 2500));$buffer.Clear();if($buffer.Take(2501)){throw 'Cancelled brightness intent replayed'}
+foreach($direction in @(-10,10)){
+  $value=50
+  foreach($i in 1..30){
+    $next=[KeySwitch21.HotkeyWindow]::ChooseWmiLevel($value,$direction,[byte[]]@(0,5,10,20,30,40,50,60,70,80,90,95,100))
+    if(($direction -gt 0 -and $next -lt $value) -or ($direction -lt 0 -and $next -gt $value)){throw 'Held key reversed WMI direction'}
+    $value=$next
+  }
+  if($value -ne $(if($direction -gt 0){100}else{5})){throw 'Held key did not reach safe WMI limit'}
+}
+if([KeySwitch21.HotkeyWindow]::ShortcutHotkeyModifiers('BrightnessUp',0) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::ShortcutHotkeyModifiers('BrightnessExternalDown',2) -ne 2 -or
+   [KeySwitch21.HotkeyWindow]::ShortcutHotkeyModifiers('Save',8) -ne 0x4008 -or
+   [KeySwitch21.HotkeyWindow]::BrightnessRepeatDue(1000,1099) -or
+   ![KeySwitch21.HotkeyWindow]::BrightnessRepeatDue(1000,1100)){throw 'Brightness-only hold/repeat policy regression'}
+Write-Host 'Exact two-sample brightness confirmation, 100-percent ceiling, monotonic held input and bounded latest-direction queue passed (synthetic).'
 Write-Host 'Brightness readback, safe range, command-only fallback and result packing verified (no physical display writes).'
 
 Write-Host 'Shortcut rule validation passed (including BrowserHome; no global hotkeys registered).'
@@ -702,6 +743,11 @@ $browserFirst=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(172,121,'Brightne
 if(!$f10 -or $f10.MediaFirst -or !$browserFirst -or !$browserFirst.MediaFirst -or $f10.Key -ne 121 -or $f10.ReturnKey -ne 172){throw 'F10 / BrowserHome calibration failed'}
 if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($f10)) -join ',') -ne '121,172' -or (([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($browserFirst)) -join ',') -ne '172'){throw 'F10 / BrowserHome routing failed'}
 if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($f10),[KeySwitch21.ShortcutRule[]]@((Rule 172 0 'Mute')))){throw 'BrowserHome collision missed'}
+if(![KeySwitch21.HotkeyWindow]::FunctionBrightnessRepeat($f10,121) -or
+   [KeySwitch21.HotkeyWindow]::FunctionBrightnessRepeat($f10,172) -or
+   ![KeySwitch21.HotkeyWindow]::FunctionBrightnessRepeat($browserFirst,172) -or
+   [KeySwitch21.HotkeyWindow]::FunctionBrightnessRepeat($browserFirst,121) -or
+   [KeySwitch21.HotkeyWindow]::FunctionBrightnessRepeat($normalFirst,112)){throw 'Fn repeat must only match the configured brightness action signal'}
 Write-Host 'Both Fn keyboard directions, media-first true F-key passthrough, collision and injection safety checks passed (no hooks installed).'
 $fnApp=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,112,'LaunchApp','SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify')
 if(!$fnApp -or !$fnApp.MediaFirst -or $fnApp.Payload -notmatch 'Spotify' -or [KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnApp),$normal)){throw 'Fn installed-app action rejected'}
